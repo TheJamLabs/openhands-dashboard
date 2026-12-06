@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>agent-status — screenshot harness</title>
+<style>
+  /* Stand-in for the Canvas host page: dark surfaces only. The app paints
+     no page background of its own (design.md criterion 4), so the harness
+     provides the host's dark backdrop. */
+  html, body { margin: 0; background: #14171F; color: #EEF2F7; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script type="module">
+import { activate } from "/extension.js";
+
+const params = new URLSearchParams(location.search);
+const state = params.get("state") || "ready-projects";
+
+// ---- fixtures (inlined copies of test/fixtures for a no-build harness) ----
+const projectsFixture = await (await fetch("/test/fixtures/projects.json")).json();
+const convBase = await (await fetch("/test/fixtures/project-conversations.json")).json();
+
+function httpError(status, detail) {
+  const error = new Error(`HTTP ${status}`);
+  error.name = "HttpError";
+  error.status = status;
+  error.body = { detail };
+  return error;
+}
+
+let failNext = false;
+const state0 = { failNext: () => { failNext = true; }, recover: () => { failNext = false; } };
+window.__harness = state0;
+
+// The "loading" state hangs the first probe so skeletons stay on screen;
+// "refresh-in-flight" delays it so the disabled Refresh button is captured.
+const hang = () => new Promise(() => {});
+
+async function request({ method = "GET", path } = {}) {
+  if (method !== "GET" || !path.startsWith("/")) throw new Error("bad request");
+  const pathname = path.split("?")[0];
+
+  if (pathname === "/api/projects") {
+    if (state === "loading" || state === "refresh-in-flight") return hang();
+    if (state === "ready-fallback" || state === "truncated" || state === "empty") {
+      throw httpError(404, "Project not found");
+    }
+    if (state === "error") throw new TypeError("Failed to fetch");
+    if (state === "stale" && failNext) throw new TypeError("Failed to fetch");
+    return structuredClone(projectsFixture);
+  }
+
+  const convMatch = pathname.match(/^\/api\/projects\/([^/]+)\/conversations$/);
+  if (convMatch) {
+    const projectId = convMatch[1];
+    if (state === "per-card-error" && projectId === projectsFixture.projects[2].id) {
+      throw httpError(500, "boom");
+    }
+    if (state === "stale" && failNext) throw new TypeError("Failed to fetch");
+    return structuredClone({
+      ...convBase,
+      project_id: projectId,
+      conversations: convBase.conversations.map((c) => ({
+        ...c,
+        conversation_id: `${projectId}-${c.conversation_id}`,
+        parent_conversation_id:
+          c.parent_conversation_id === convBase.coordinator.conversation_id
+            ? `${projectId}-${convBase.coordinator.conversation_id}`
+            : c.parent_conversation_id,
+      })),
+      coordinator: {
+        ...convBase.coordinator,
+        conversation_id: `${projectId}-${convBase.coordinator.conversation_id}`,
+      },
+    });
+  }
+
+  if (pathname === "/api/conversations/search") {
+    // Fallback-mode fixture: the two-page overlapping pagination set.
+    const query = Object.fromEntries(new URLSearchParams(path.split("?")[1] || ""));
+    if (state === "truncated") {
+      // Synthesize 12 pages × 100 items to trip the 1,000-conversation cap.
+      const page = query.page_id ? Number(query.page_id.split("-")[1]) : 0;
+      return {
+        items: Array.from({ length: 100 }, (_, i) => ({
+          id: `p${page}-c${i}`,
+          title: `Conversation ${page}-${i}`,
+          execution_status: i % 17 === 0 ? "stuck" : i % 13 === 0 ? "error" : "idle",
+          updated_at: "2026-12-06T12:00:00Z",
+          tags: { project: "proj-big" },
+        })),
+        next_page_id: page < 11 ? `cursor-${page + 1}` : null,
+        broken_items: [],
+      };
+    }
+    const edge = await (await fetch("/test/fixtures/edge-cases.json")).json();
+    return structuredClone(query.page_id === "pg-a" ? edge.search_page_2 : edge.search_page_1);
+  }
+
+  throw httpError(404, `no route for ${pathname}`);
+}
+
+const host = {
+  apiVersion: "1",
+  extension: { name: "agent-status", version: "0.1.0", resolvedRef: null },
+  backend: { id: "harness-backend", kind: "local", orgId: null },
+  registerPage(contributionId, mount) {
+    window.__mount = mount;
+    return () => {};
+  },
+  navigate() {},
+  agentServer: { request },
+};
+
+const container = document.getElementById("app");
+const unregister = activate(host);
+
+if (state === "loading") {
+  // Mount without awaiting: the probe hangs, skeletons stay on screen.
+  window.__mount({ container, path: "/status", navigate() {} });
+} else {
+  const dispose = await window.__mount({ container, path: "/status", navigate() {} });
+  window.__dispose = dispose;
+
+  if (state === "stale") {
+    // Fail the next refresh so the stale banner shows over retained data.
+    state0.failNext();
+    container.querySelector(".as-refresh").click();
+  }
+  if (state === "focus-refresh") {
+    container.querySelector(".as-refresh").focus();
+  }
+  if (state === "focus-select") {
+    container.querySelector(".as-poll-select").focus();
+  }
+  if (state === "focus-toggle") {
+    container.querySelector(".as-card-toggle").focus();
+  }
+  if (state === "focus-link") {
+    const firstToggle = container.querySelector('.as-card-toggle[aria-expanded="true"]') ||
+      container.querySelector(".as-card-toggle");
+    firstToggle.click(); // expand the first card so its row links exist
+    const link = container.querySelector(".as-row-title");
+    if (link) link.focus();
+  }
+  if (state === "ready-projects-expanded") {
+    // Expand the first two cards so tinted rows are visible in the shot.
+    const toggles = container.querySelectorAll(".as-card-toggle");
+    toggles[0].click();
+    toggles[1].click();
+  }
+  if (state === "tinted-rows") {
+    // Wait for the first render, then replace the first card's rows with a
+    // mix of every bucket so the tinting is visible in the screenshot.
+    const card = await new Promise((resolve) => {
+      const t = setInterval(() => {
+        const c = document.querySelector(".agent-status-root .as-card");
+        if (c) { clearInterval(t); resolve(c); }
+      }, 50);
+      setTimeout(() => { clearInterval(t); resolve(null); }, 8000);
+    });
+    if (!card) { window.__tintedError = "card never rendered"; }
+    if (card) {
+    const base = convBase.conversations[0];
+    const mk = (id, title, status, extra = {}) => ({
+      ...base, conversation_id: id, title, execution_status: status, ...extra,
+    });
+    const tinted = [
+      mk("t-stuck", "Export job — safety check", "stuck"),
+      mk("t-error", "Nightly sync", "error"),
+      mk("t-ask", "Refactor plan", "finished", { turn: "asking", ask: "Which option do you prefer for the retry policy?" }),
+      mk("t-run", "R19 — app-layer refactor", "running"),
+      mk("t-idle", "R18 — email delivery feedback", "idle"),
+      mk("t-resolved", "R17 — job safety + observability", "finished", { resolved: "auto", turn: "finished" }),
+    ];
+    const toggle = card.querySelector(".as-card-toggle");
+    if (toggle.getAttribute("aria-expanded") !== "true") toggle.click();
+    const body = card.querySelector(".as-card-body");
+    if (!body) {
+      window.__tintedError = "no body; card=" + (card ? card.className : "null");
+    } else {
+    const rows = tinted.map((c) => {
+      const rowEl = document.createElement("div");
+      rowEl.className = "as-row" + (c.execution_status === "stuck" || c.execution_status === "error" ? " as-tinted-stalled" : c.turn === "asking" ? " as-tinted-needs" : "");
+      const title = document.createElement("a");
+      title.className = "as-row-title";
+      title.href = `/conversations/${c.conversation_id}`;
+      title.textContent = c.title;
+      const bucket = document.createElement("span");
+      bucket.className = "as-row-bucket";
+      bucket.textContent = c.execution_status;
+      const status = document.createElement("span");
+      status.className = "as-row-status";
+      status.textContent = c.execution_status;
+      rowEl.append(title, bucket, status);
+      if (c.turn === "asking") {
+        const ask = document.createElement("span");
+        ask.className = "as-row-ask";
+        ask.textContent = c.ask;
+        rowEl.append(ask);
+      }
+      return rowEl;
+    });
+    body.replaceChildren(...rows);
+    }
+    }
+  }
+}
+
+window.__unregister = unregister;
+window.__ready = true;
+window.__harnessState = { state, cardCount: container.querySelectorAll(".as-card").length };
+</script>
+</body>
+</html>

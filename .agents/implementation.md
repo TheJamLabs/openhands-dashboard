@@ -15,10 +15,10 @@ Visual contract: `.agents/design.md` + `DESIGN.md`.
 | WL-08 | #12 | done | extension.js normalizers, test/normalizers.test.js | normalizers suite green |
 | WL-09 | #13 | done | extension.js fetchData projects mode, test/fetch.test.js | 12 tests green (RA7 mandatory included) |
 | WL-10 | #14 | done | extension.js fetchFallbackMode, test/fetch.test.js | 10 tests green (B1/B2 mandatory included) |
-| WL-11 | #15 | in progress | — | — |
-| WL-12 | #16 | todo | — | — |
-| WL-13 | #17 | todo | — | — |
-| WL-14 | #18 | todo | — | — |
-| WL-15 | #19 | todo | — | — |
-| WL-16 | #20 | todo | — | — |
-| WL-17 | #21 | todo | — | — |
+| WL-11 | #15 | done | extension.js (page shell, summary bar, cards, rows) | ui.test.js green; issue closed |
+| WL-12 | #16 | done | extension.js (loading/empty/error/stale/truncated states) | ui.test.js green; issue closed |
+| WL-13 | #17 | done | extension.js (poll loop, interval selector, persistence) | ui.test.js green; issue closed |
+| WL-14 | #18 | done | extension.js (ARIA, keyboard, focus) | ui.test.js green; issue closed |
+| WL-15 | #19 | done | extension.js (generation counter, disposer chain), test/lifecycle.test.js | lifecycle tests green; issue closed |
+| WL-16 | #20 | done | README.md | commit 843fa0f; issue closed |
+| WL-17 | #21 | done | test/harness.html, .agents/screenshots/ (15 PNGs), README QA note | 85 tests green; validator passed; screenshots captured for visual-reviewer |
