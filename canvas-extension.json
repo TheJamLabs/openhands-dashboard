@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "name": "agent-status",
+  "display_name": "Agent status",
+  "version": "0.1.0",
+  "description": "Read-only status board for your agents: global bucket counts (Needs you, Stalled, Working, Idle, Resolved, Other) plus per-project cards with deep-linked conversations. Polls the local agent-server; performs no mutations.",
+  "icon": "icon.svg",
+  "entrypoint": "extension.js",
+  "contributes": {
+    "pages": [
+      {
+        "id": "status",
+        "title": "Agent status",
+        "path": "/status",
+        "nav_label": "Agent status"
+      }
+    ]
+  }
+}
