@@ -88,6 +88,58 @@ describe("WL-11: page shell, summary bar, cards, rows", () => {
     expect(double.requests.length).toBe(1 + projectsFixture.projects.length);
   });
 
+  it("VB-1: every summary chip carries its bucket emoji dot, in dot-label-count order", async () => {
+    const { root } = await mountBoard();
+    const { __test } = await import("../extension.js");
+    const metaByEmoji = Object.fromEntries(
+      Object.values(__test.BUCKET_META).map((m) => [m.emoji, m]),
+    );
+    const chips = [...root.querySelectorAll(".as-summary .as-chip")];
+    expect(chips.length).toBeGreaterThanOrEqual(5);
+    for (const chip of chips) {
+      const spans = [...chip.children];
+      const emoji = chip.querySelector(".as-chip-emoji");
+      expect(emoji, "chip must contain an emoji span").toBeTruthy();
+      expect(spans[0]).toBe(emoji); // dot first per design.md §4.2
+      const meta = metaByEmoji[emoji.textContent];
+      expect(meta, `unknown emoji ${emoji.textContent}`).toBeTruthy();
+      expect(chip.textContent).toContain(meta.label);
+      expect(chip.textContent).toContain(chip.querySelector(".as-chip-count").textContent);
+      expect(spans[spans.length - 1].classList.contains("as-chip-count")).toBe(true); // count last
+    }
+  });
+
+  it("VB-2: tint fill only on needs-you/stalled summary chips with count > 0", async () => {
+    const base = edge.project_conversations_unknown_statuses.conversations[0];
+    const mk = (id, status, extra = {}) => ({ ...base, conversation_id: id, title: id, execution_status: status, ...extra });
+    const { root } = await mountBoard({
+      projects: { projects: [{ ...projectsFixture.projects[0], id: "p-vb", name: "VB project" }] },
+      extraRoutes: [
+        routes.json("/api/projects/p-vb/conversations", {
+          project_id: "p-vb",
+          coordinator: null,
+          conversations: [
+            mk("s1", "stuck"),
+            mk("f1", "finished", { turn: "asking", ask: "Which option do you prefer?" }),
+            mk("w1", "running"),
+            mk("i1", "idle"),
+          ],
+        }),
+      ],
+    });
+    const chips = [...root.querySelectorAll(".as-summary .as-chip")];
+    const tinted = chips.filter((chip) => chip.classList.contains("as-tinted"));
+    expect(tinted.length).toBe(2); // needs-you + stalled only
+    for (const chip of tinted) {
+      expect(chip.classList.contains("as-needs") || chip.classList.contains("as-stalled")).toBe(true);
+      expect(Number(chip.querySelector(".as-chip-count").textContent)).toBeGreaterThan(0);
+    }
+    for (const chip of chips) {
+      if (chip.classList.contains("as-needs") || chip.classList.contains("as-stalled")) continue;
+      expect(chip.classList.contains("as-tinted")).toBe(false);
+    }
+  });
+
   it("needs-you and stalled rows are tinted; raw execution status visible; deep links are real anchors", async () => {
     const base = edge.project_conversations_unknown_statuses.conversations[0];
     const mk = (id, status, extra = {}) => ({ ...base, conversation_id: id, title: id, execution_status: status, ...extra });

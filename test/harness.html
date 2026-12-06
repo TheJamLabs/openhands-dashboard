@@ -148,9 +148,19 @@ if (state === "loading") {
   }
   if (state === "ready-projects-expanded") {
     // Expand the first two cards so tinted rows are visible in the shot.
-    const toggles = container.querySelectorAll(".as-card-toggle");
-    toggles[0].click();
-    toggles[1].click();
+    // Cards render after the fetch fan-out resolves; wait for them.
+    const firstToggle = await new Promise((resolve) => {
+      const t = setInterval(() => {
+        const c = container.querySelector(".as-card-toggle");
+        if (c) { clearInterval(t); resolve(c); }
+      }, 50);
+      setTimeout(() => { clearInterval(t); resolve(null); }, 8000);
+    });
+    if (firstToggle) {
+      firstToggle.click();
+      const second = container.querySelectorAll(".as-card-toggle")[1];
+      if (second) second.click();
+    }
   }
   if (state === "tinted-rows") {
     // Wait for the first render, then replace the first card's rows with a

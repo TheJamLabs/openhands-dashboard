@@ -118,6 +118,7 @@ const STYLES = `
   color: var(--as-text-secondary);
 }
 .as-chip .as-chip-count { font-weight: 600; color: var(--as-text); }
+.as-chip .as-chip-emoji { font-size: 11px; line-height: 1; }
 .as-chip.as-dim { color: var(--as-text-dim); border-color: var(--as-border-subtle); }
 .as-chip.as-dim .as-chip-count { color: var(--as-text-dim); }
 .as-chip.as-emphasized { font-weight: 700; }
@@ -655,13 +656,15 @@ function createController(host, root, storage) {
       if (bucket === "other" && count === 0) continue; // design §4.2: Other hidden at zero
       const chip = el("span", "as-chip");
       chip.style.setProperty("--bucket-color", `var(${BUCKET_COLOR_VAR[bucket]})`);
-      if (count > 0) chip.classList.add("as-tinted");
+      // design.md §4.1: tint fill only for needs/stalled when count > 0.
+      if (count > 0 && (bucket === "needs_you" || bucket === "stalled")) chip.classList.add("as-tinted");
       if (bucket === "needs_you") chip.classList.add("as-needs");
       if (bucket === "stalled") chip.classList.add("as-stalled");
       if (emphasized && (bucket === "needs_you" || bucket === "stalled")) chip.classList.add("as-emphasized");
       if (count === 0) chip.classList.add("as-dim");
-      chip.append(el("span", "as-chip-count", String(count)));
+      chip.append(el("span", "as-chip-emoji", BUCKET_META[bucket].emoji));
       chip.append(el("span", null, BUCKET_META[bucket].label));
+      chip.append(el("span", "as-chip-count", String(count)));
       container.append(chip);
     }
   }
