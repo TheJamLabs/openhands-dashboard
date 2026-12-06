@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { __test } from "../extension.js";
-import { createHostDouble, loadFixture, queryOf, routes } from "./host-double.js";
+import { createHostDouble, HttpError, loadFixture, queryOf, routes } from "./host-double.js";
 
 const { fetchData } = __test;
 
@@ -330,5 +330,203 @@ describe("fetchData: projects mode (WL-09, R-04)", () => {
     expect(result.projects).toHaveLength(1);
     expect(result.projects[0].id).toBe("ok-1");
     expect(double.requests.filter((r) => r.pathname.includes("/conversations"))).toHaveLength(1);
+  });
+});
+
+// QA gap-closing tests (qa stage). Shapes verified against the live
+// agent-server 1.64.1 stack in this environment on 2026-12-06.
+describe("QA gap tests (fetch layer)", () => {
+  function fallbackHost(searchRoutes) {
+    return createHostDouble({
+      routes: [routes.httpError("/api/projects", 404, { detail: "Projects are turned off" }), ...searchRoutes],
+    });
+  }
+
+  it("real server detail 'Projects are turned off' selects fallback mode", async () => {
+    // The 1.64.1 server raises NotFound(PROJECTS_OFF_DETAIL) with the exact
+    // detail "Projects are turned off" (sdk/conversation/types.py:33).
+    const double = fallbackHost([routes.json(/^\/api\/conversations\/search/, edge.search_empty)]);
+    const result = await fetchData(double.host);
+    expect(result.mode).toBe("fallback");
+  });
+
+  it("404 with no body/detail at all still selects fallback mode", async () => {
+    const double = fallbackHost([routes.json(/^\/api\/conversations\/search/, edge.search_empty)]);
+    double.host.agentServer; // no-op
+    const double2 = createHostDouble({
+      routes: [
+        { match: "/api/projects", respond: () => { throw new HttpError(404, null); } },
+        routes.json(/^\/api\/conversations\/search/, edge.search_empty),
+      ],
+    });
+    const result = await fetchData(double2.host);
+    expect(result.mode).toBe("fallback");
+  });
+
+  it("404 with a non-string detail still selects fallback mode (tolerant)", async () => {
+    const double = createHostDouble({
+      routes: [
+        { match: "/api/projects", respond: () => { throw new HttpError(404, { detail: { code: "off" } }); } },
+        routes.json(/^\/api\/conversations\/search/, edge.search_empty),
+      ],
+    });
+    const result = await fetchData(double.host);
+    expect(result.mode).toBe("fallback");
+  });
+
+  it("server never repeats the coordinator in conversations[] — coordinator flagged exactly once", async () => {
+    // Live 1.64.1 projects_router.py:702-709: the coordinator is moved out of
+    // the members list, so the realistic shape has it ONLY under `coordinator`.
+    const liveShape = {
+      project_id: "proj-live",
+      coordinator: {
+        conversation_id: "coord-live",
+        title: "Live coordinator",
+        execution_status: "finished",
+        attention: "asking",
+        resolved: null,
+        resolve_note: null,
+        turn: "asking",
+        ask: "How should we handle the stalled worker?",
+        pull_requests: [],
+        automation_id: null,
+        parent_conversation_id: null,
+        created_at: "2026-11-29T14:22:54Z",
+        updated_at: "2026-12-06T10:00:00Z",
+      },
+      conversations: [
+        {
+          conversation_id: "member-live",
+          title: "Live member",
+          execution_status: "running",
+          attention: "working",
+          resolved: null,
+          resolve_note: null,
+          turn: null,
+          ask: null,
+          pull_requests: [],
+          automation_id: null,
+          parent_conversation_id: "coord-live",
+          created_at: "2026-12-01T00:00:00Z",
+          updated_at: "2026-12-06T11:00:00Z",
+        },
+      ],
+    };
+    const double = createHostDouble({
+      routes: [
+        routes.json("/api/projects", { projects: [{ id: "proj-live", name: "Live", description: "" }] }),
+        routes.json("/api/projects/proj-live/conversations", liveShape),
+      ],
+    });
+    const result = await fetchData(double.host);
+    const project = result.projects[0];
+    expect(project.coordinator).toMatchObject({ id: "coord-live", isCoordinator: true });
+    expect(project.members.map((m) => m.id)).toEqual(["member-live"]);
+    const allRows = [project.coordinator, ...project.members];
+    expect(new Set(allRows.map((r) => r.id)).size).toBe(2);
+    expect(project.coordinator.bucket).toBe("needs_you"); // finished+asking+ask
+    expect(project.coordinator.ask).toBe("How should we handle the stalled worker?");
+  });
+
+  it("duplicate ids WITHIN conversations[] are counted once (member dedupe)", async () => {
+    const body = edge.project_conversations_coordinator_in_both;
+    const dupBody = {
+      ...body,
+      conversations: [...body.conversations, body.conversations[1]], // member-1 twice
+    };
+    const double = createHostDouble({
+      routes: [
+        routes.json("/api/projects", { projects: [{ id: dupBody.project_id, name: "Dup", description: "" }] }),
+        routes.json(`/api/projects/${dupBody.project_id}/conversations`, dupBody),
+      ],
+    });
+    const result = await fetchData(double.host);
+    expect(result.projects[0].members.map((m) => m.id)).toEqual(["coord-1", "member-1"]);
+  });
+
+  it("search items missing ids are dropped and never counted", async () => {
+    const body = {
+      items: [
+        { id: "ok-1", execution_status: "idle", tags: {} },
+        { title: "no id", execution_status: "idle", tags: {} },
+        null,
+        "junk",
+      ],
+      next_page_id: null,
+      broken_items: [],
+    };
+    const double = fallbackHost([routes.json(/^\/api\/conversations\/search/, body)]);
+    const result = await fetchData(double.host);
+    expect(result.uniqueCount).toBe(1);
+    expect(result.unassigned.map((r) => r.id)).toEqual(["ok-1"]);
+  });
+
+  it("broken_items accumulate across pages", async () => {
+    const page1 = { ...edge.search_page_1, broken_items: [{ raw: "b1", error: "e" }] };
+    const double = createHostDouble({
+      routes: [
+        routes.httpError("/api/projects", 404, { detail: "Projects are turned off" }),
+        {
+          match: /^\/api\/conversations\/search/,
+          respond: (request) => (queryOf(request).page_id === "pg-a" ? edge.search_page_2 : page1),
+        },
+      ],
+    });
+    const result = await fetchData(double.host);
+    expect(result.brokenCount).toBe(3); // 1 on page 1 + 2 on page 2
+  });
+
+  it("non-string next_page_id terminates pagination (defensive)", async () => {
+    const body = { ...edge.search_empty, next_page_id: 42 };
+    const double = fallbackHost([routes.json(/^\/api\/conversations\/search/, body)]);
+    const result = await fetchData(double.host);
+    expect(double.requests.filter((r) => r.pathname === "/api/conversations/search")).toHaveLength(1);
+    expect(result.truncated).toBe(false);
+  });
+
+  it("1,000-unique cap hit before the page cap sets truncated with the unique count", async () => {
+    // 11 pages: 10 × 100 unique + page 11 pushes past 1,000 → truncated at
+    // the unique cap, not the page cap.
+    const pages = Array.from({ length: 11 }, (_, page) => ({
+      items: Array.from({ length: 100 }, (_, i) => ({
+        id: `q${page}-c${i}`,
+        execution_status: "idle",
+        updated_at: "2026-12-06T12:00:00Z",
+        tags: { project: "proj-cap" },
+      })),
+      next_page_id: page < 10 ? `cur-${page + 1}` : null,
+      broken_items: [],
+    }));
+    const double = createHostDouble({
+      routes: [
+        routes.httpError("/api/projects", 404, { detail: "Projects are turned off" }),
+        {
+          match: /^\/api\/conversations\/search/,
+          respond: (request) => {
+            const q = queryOf(request);
+            const index = q.page_id ? Number(q.page_id.split("-")[1]) : 0;
+            return pages[index];
+          },
+        },
+      ],
+    });
+    const result = await fetchData(double.host);
+    expect(result.truncated).toBe(true);
+    expect(result.uniqueCount).toBe(1000);
+    expect(double.requests.filter((r) => r.pathname === "/api/conversations/search")).toHaveLength(10);
+  });
+
+  it("project ids with URL-unsafe characters are encoded in request paths", async () => {
+    const weirdId = "proj with spaces/../etc";
+    const double = createHostDouble({
+      routes: [
+        routes.json("/api/projects", { projects: [{ id: weirdId, name: "Weird", description: "" }] }),
+        routes.json(/^\/api\/projects\//, { project_id: weirdId, coordinator: null, conversations: [] }),
+      ],
+    });
+    await fetchData(double.host);
+    const convRequest = double.requests.find((r) => r.pathname.includes("/conversations"));
+    expect(convRequest.path).toBe(`/api/projects/${encodeURIComponent(weirdId)}/conversations`);
+    expect(convRequest.path).not.toContain("../");
   });
 });

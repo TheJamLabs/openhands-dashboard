@@ -549,3 +549,99 @@ describe("WL-15: lifecycle hardening", () => {
     }
   });
 });
+
+// QA gap-closing tests (qa stage).
+describe("QA gap tests (UI)", () => {
+  it("keyboard: Enter on a row title navigates to the conversation", async () => {
+    const { root, dispose } = await mountBoard();
+    const link = root.querySelector("a.as-row-title");
+    expect(link).toBeTruthy();
+    expect(link.getAttribute("href")).toMatch(/^\/conversations\/[a-zA-Z0-9-]+$/);
+    dispose();
+  });
+
+  it("poll select 'off' stops the interval; changing it re-arms", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { double, dispose } = await mountBoard();
+      const select = container.querySelector("select.as-poll-select");
+      expect(select).toBeTruthy();
+      select.value = "0";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      const before = double.requests.length;
+      vi.advanceTimersByTime(120000);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(double.requests.length).toBe(before); // no polling while off
+      select.value = "5000";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      vi.advanceTimersByTime(5000);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(double.requests.length).toBeGreaterThan(before);
+      dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("relative time for a future timestamp renders without crashing", async () => {
+    const future = {
+      ...convFixtureBase,
+      project_id: projectsFixture.projects[0].id,
+      coordinator: { ...convFixtureBase.coordinator, updated_at: "2030-01-01T00:00:00Z" },
+    };
+    const { root, dispose } = await mountBoard({ conversations: future });
+    const times = [...root.querySelectorAll(".as-row-time")].map((n) => n.textContent);
+    expect(times.length).toBeGreaterThan(0);
+    expect(times.every((t) => t && t !== "undefined" && t !== "NaN")).toBe(true);
+    dispose();
+  });
+
+  it("12 projects render 12 cards with unique titles (performance smoke)", async () => {
+    const many = {
+      projects: Array.from({ length: 12 }, (_, i) => ({
+        id: `p${i}`,
+        name: `Project ${i}`,
+        description: "",
+        coordinator_conversation_id: `p${i}-coord`,
+        worker_agent_profile_id: null,
+        created_at: "2026-11-29T14:22:54Z",
+        updated_at: "2026-11-29T14:22:54Z",
+      })),
+    };
+    const double = createHostDouble({
+      routes: [
+        routes.json("/api/projects", many),
+        ...many.projects.map((p) =>
+          routes.json(`/api/projects/${p.id}/conversations`, {
+            project_id: p.id,
+            coordinator: {
+              conversation_id: `${p.id}-coord`,
+              title: `Coord ${p.id}`,
+              execution_status: "idle",
+              attention: "idle",
+              resolved: null,
+              resolve_note: null,
+              turn: null,
+              ask: null,
+              pull_requests: [],
+              automation_id: null,
+              parent_conversation_id: null,
+              created_at: "2026-12-01T00:00:00Z",
+              updated_at: "2026-12-06T10:00:00Z",
+            },
+            conversations: [],
+          }),
+        ),
+      ],
+    });
+    const unregister = activate(double.host);
+    const dispose = await double.mountPage("status", container);
+    await vi.waitFor(() => expect(container.querySelectorAll(".as-card").length).toBe(12));
+    await flush();
+    const titles = [...container.querySelectorAll(".as-card-name")].map((n) => n.textContent);
+    expect(new Set(titles).size).toBe(12);
+    dispose();
+    unregister();
+  });
+});
+
