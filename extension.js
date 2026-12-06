@@ -490,6 +490,26 @@ function mountStatus({ container }) {
 // activate
 // ---------------------------------------------------------------------------
 
+// Test-only surface (R-12): lets the test suites exercise the pure layers
+// directly. The host contract itself is unchanged; nothing here reads or
+// writes module state.
+export const __test = {
+  classify,
+  normalizeProjectConversation,
+  normalizeSearchItem,
+  normalizeProject,
+  fetchData,
+  fetchFallbackMode,
+  fetchProjectsMode,
+  BUCKETS,
+  BUCKET_ORDER,
+  BUCKET_META,
+  POLL_CHOICES,
+  DEFAULT_POLL_MS,
+  STORAGE_PREFIX,
+  ASK_DISPLAY_CAP,
+};
+
 export function activate(host) {
   if (!host || host.apiVersion !== "1") {
     throw new Error("agent-status requires Canvas host API version 1");
