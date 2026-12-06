@@ -5,8 +5,12 @@ Inputs: `.agents/design.md` (§6, ten screenshot-checkable acceptance criteria C
 `DESIGN.md` (standing standard), `.agents/screenshots/` (15 coder captures 01–15 plus
 re-captures 02b and fixed 10–13 from this stage), `.agents/qa.md`, `.agents/implementation.md`.
 
-**Verdict: REWORK — 2 Blocking findings (VB-1, VB-2), both localised to `renderChips`
-(extension.js:650–668). 6 risk-accepted items. No production code modified by this stage.**
+**Initial verdict: REWORK — 2 Blocking findings (VB-1, VB-2), both localised to
+`renderChips` (extension.js:650–668). 6 risk-accepted items. No production code modified
+by this stage.**
+
+**Post-fix verdict (round 1, 2026-12-06): PASS — VB-1 and VB-2 both verified-fixed.
+See "Post-fix verification" below. visual-review → done.**
 
 ## Method
 
@@ -79,3 +83,45 @@ small, localised fixes:
 Everything else — tokens, tinted rows, density, phone layout, focus rings, state coverage,
 deep links, raw status — passes pixel- and DOM-verified. After the fix pass, re-shoot the
 summary bar (one capture suffices) and re-verify C1/C2; no other re-capture is needed.
+
+
+---
+
+## Post-fix verification (rework loop round 1, 2026-12-06)
+
+Coder fix: commit 353c8d8 (`fix(ui): summary chip emoji + tint scoping`), ledger f21ba8f.
+Suite 101 tests green; static validator passes. New capture
+`.agents/screenshots/16-vb-fix-summary-chips.png` (ready-projects-expanded, 1280 wide).
+
+### VB-1 — summary chips missing emoji dot → **VERIFIED FIXED**
+
+- **Code**: `renderChips` now appends `el("span", "as-chip-emoji", BUCKET_META[bucket].emoji)`
+  before label and count (extension.js:666–668) — order emoji → label → count, matching §4.2.
+- **DOM (authoritative; capture env has no emoji font)**: live harness with an injected
+  `waiting_for_confirmation` conversation shows all 5 summary chips carrying an
+  `.as-chip-emoji` span with the correct codepoints — 🔴 U+1F534 (needs), 🟠 U+1F7E0
+  (stalled), 🟢 U+1F7E2 (working), 🔵 U+1F535 (idle), ⚪ U+26AA (resolved); textContent
+  e.g. `"🔴Needs you12"`. `allEmoji: true`, child order `[as-chip-emoji, label, as-chip-count]`.
+- **Capture 16**: chip band y119–154, 5 chips; emoji glyphs render monochrome here
+  (known capture gap RA/capture-gap-1) but presence is DOM-verified.
+- Regression test present in test/ui.test.js (emoji-per-chip assertion).
+
+### VB-2 — non-needs/stalled chips tinted → **VERIFIED FIXED**
+
+- **Code**: extension.js:660 — `if (count > 0 && (bucket === "needs_you" || bucket === "stalled"))
+  chip.classList.add("as-tinted")` — tint scoped to needs/stalled with count > 0.
+- **DOM computed styles** (needs injected, stalled 0): needs chip `as-tinted` with bg
+  `color(srgb 0.238118 0.18298 0.210118)` = (61,47,54) = danger 14% mix ✓ and border full
+  danger `rgb(231,106,94)`; stalled/working/idle/resolved chips all `tinted=false`, bg
+  `rgb(33,37,47)` (plain surface). Element screenshot of the tinted chip: dominant fill
+  (61,47,54), 4001 px.
+- **Capture 16**: all 5 chip interiors sample exactly (33,37,47) — the capture's fixture has
+  needs/stalled counts at 0, so no tint is expected or present; the untinted working/idle/
+  resolved fills that caused VB-2 are gone.
+- Regression test present (test/ui.test.js:131–139: exactly 2 tinted chips, others not).
+
+### Verdict
+
+**PASS.** Both Blocking findings verified-fixed; no new Blockings observed in the fix
+commit's diff scope (renderChips only) or capture 16. C1 and C2 now pass.
+Visual-review stage: **done**.
