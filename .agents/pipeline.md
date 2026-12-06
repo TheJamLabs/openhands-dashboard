@@ -13,8 +13,8 @@ Workspace: /home/openhands/.openhands/agent-canvas/workspaces/2b95dc8e4ac448a2aa
 | designer | done | 2026-12-06 | .agents/design.md (brief) + DESIGN.md seeded at repo root (standing standard). Bucket tokens: Needs you #E76A5E, Stalled #F0955A, Working #A5E75E, Idle #6FA8DC, Resolved #A3B0C4, Other #7E8A9E; host gold reserved for Refresh. Brief emoji spec overrode architecture §13 hint (Working=success green, Resolved=muted). Capture gap: Hindsight bank coding-agent::openhands-dashboard does not exist; retain deferred to hindsight stage per pipeline. |
 | coder | done | 2026-12-06 | WL-01…WL-17 complete (issues #5–#21 closed). 85 vitest tests green; validate-extension.mjs passed; README.md shipped; 15 screenshots in .agents/screenshots/ for visual-reviewer. Pushed to origin/main. |
 | qa | pending | — | |
-| visual-review | pending | — | |
-| security | pending | — | |
+| visual-review | in_progress | 2026-12-06 | Reviewing 15 coder screenshots against design.md §6 criteria |
+| security | done | 2026-12-06 | .agents/security.md — FULL AUDIT PASS: 0 Blocking, 6 risk-accepted (RA-S1…RA-S6). Dev-only vitest advisories fixed (bump to 5.1.2, commit e4bdc08, npm audit 0, 85 tests green). Design-level: RA-S2 host API 1 same-realm trust model (platform-inherent, no rework). |
 | devops | pending | — | |
 | documentation | pending | — | |
 | hindsight | pending | — | |
