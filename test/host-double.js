@@ -33,7 +33,9 @@ class HttpError extends Error {
  *   apiVersion:  host apiVersion to report (default "1").
  *   backendId:   host.backend.id (default "test-backend").
  */
-export function createHostDouble({ routes = [], apiVersion = "1", backendId = "test-backend" } = {}) {
+export function createHostDouble(options = {}) {
+  const { routes = [], backendId = "test-backend" } = options;
+  const apiVersion = "apiVersion" in options ? options.apiVersion : "1";
   const requests = [];
   const pages = new Map();
   let registeredCount = 0;
