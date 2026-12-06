@@ -501,6 +501,8 @@ export const __test = {
   fetchData,
   fetchFallbackMode,
   fetchProjectsMode,
+  capAsk,
+  pickArray,
   BUCKETS,
   BUCKET_ORDER,
   BUCKET_META,
