@@ -39,8 +39,8 @@ Dev deps only: vitest + jsdom (`npm test`).
 - Serve repo root on a port (e.g. `python3 -m http.server 8077`) for the harness.
 
 ## Pipeline state
-`.agents/pipeline.md` is the ledger. Coder done; QA 99/99 green; security clean;
-visual-review done 2026-12-06 with REWORK verdict (2 Blocking: VB-1 summary chips
-missing emoji dot, VB-2 non-needs/stalled chips tinted — both in renderChips
-extension.js:650-668). Next: coder fix pass, then re-verify C1/C2, devops,
-documentation, hindsight, reporter.
+`.agents/pipeline.md` is the ledger. Coder done (incl. VB-1/VB-2 fix-pass 353c8d8);
+QA 99→101 tests green; security clean (RA-S1 fixed, vitest 5.1.2); visual-review PASS
+post-fix; devops done (CI + vendored validator, .agents/ops.md); documentation done
+2026-12-06 (docs/user-guide.md, install.md, runbook.md, limitations.md + docs/images/,
+README screenshot + docs map, commits df2e0e6/e59d121). Next: hindsight, reporter.
