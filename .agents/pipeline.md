@@ -17,6 +17,6 @@ Workspace: /home/openhands/.openhands/agent-canvas/workspaces/2b95dc8e4ac448a2aa
 | coder (fix-pass r1) | done | 2026-12-06 | VB-1/VB-2 fixed in renderChips (emoji dot prepended; as-tinted scoped to needs-you/stalled count>0); 2 regression tests added (101 green); issues #30/#31 closed; commit 353c8d8 pushed; screenshot .agents/screenshots/16-vb-fix-summary-chips.png; implementation.md fix-pass entry appended |
 | security | done | 2026-12-06 | .agents/security.md — FULL AUDIT PASS: 0 Blocking, 6 risk-accepted (RA-S1…RA-S6). Dev-only vitest advisories fixed (bump to 5.1.2, commit e4bdc08, npm audit 0, 85 tests green). Design-level: RA-S2 host API 1 same-realm trust model (platform-inherent, no rework). |
 | devops | done | 2026-12-06 | .agents/ops.md — green = 101 vitest tests + static validator; CI added (.github/workflows/ci.yml + vendored .github/scripts/validate-extension.mjs); semver in canvas-extension.json, releases = v<semver> tags; two install paths (GitHub / backend-local vendored), user-performed per R-13; observability in-app only (no telemetry); rollback = disable/uninstall (instant) or re-point at older tag, nothing to migrate; RA-Q/S/V carry-forward table. No production code touched; nothing installed on any live Canvas |
-| documentation | pending | — | |
+| documentation | done | 2026-12-06 | docs/user-guide.md + install.md + runbook.md + limitations.md + docs/images/ (3 screenshots); README polished (screenshot + docs map); production code untouched |
 | hindsight | pending | — | |
 | reporter | pending | — | |

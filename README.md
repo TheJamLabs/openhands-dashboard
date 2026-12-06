@@ -11,6 +11,21 @@ The app **only reads** from your local agent-server API and never mutates
 anything: no conversations are created, stopped, or answered from this page.
 Install and enable are performed by you, on your own box.
 
+![The board: summary bar with six bucket chips, project cards, tinted needs/stalled rows](docs/images/16-vb-fix-summary-chips.png)
+
+## Documentation
+
+- **[User guide](docs/user-guide.md)** — what the board shows, the bucket
+  taxonomy (and why counts differ from Canvas's own groupings), projects vs
+  fallback mode, every UI state, refresh control, deep links, phone usage.
+- **[Install walkthrough](docs/install.md)** — both install paths, the
+  enable + trust steps, the post-install verification checklist, and a
+  symptom → cause table.
+- **[Operator runbook](docs/runbook.md)** — CI gates, release tagging,
+  rollback, observability.
+- **[Known limitations](docs/limitations.md)** — the documented,
+  risk-accepted debt carried forward from review.
+
 ## Install & enable (your own Agent Canvas)
 
 No npm, no build step — the app is a single self-contained bundle
