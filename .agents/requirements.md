@@ -416,9 +416,43 @@ in `extension.js`.
 
 ### 6.1 Issue numbers (github-workflow records here)
 
+Materialised 2026-12-06 by the github-workflow gate on
+github.com/TheJamLabs/openhands-dashboard (private). Epics #1–#4 =
+milestones M1–M4; tasks #5–#21 = WL-01…WL-17; stories #22–#29 =
+US-1…US-8. Issue URL base:
+`https://github.com/TheJamLabs/openhands-dashboard/issues/<n>`.
+
 | Item | Issue |
 |---|---|
-| WL-01 … WL-17 | *(pending github-workflow)* |
+| Epic M1 — Scaffold & contract | #1 |
+| Epic M2 — Data core | #2 |
+| Epic M3 — UI & lifecycle | #3 |
+| Epic M4 — Docs & ship-readiness | #4 |
+| WL-01 — Repo skeleton & dev tooling | #5 |
+| WL-02 — Manifest `canvas-extension.json` | #6 |
+| WL-03 — `icon.svg` | #7 |
+| WL-04 — Test fixtures | #8 |
+| WL-05 — Host double | #9 |
+| WL-06 — `extension.js` skeleton | #10 |
+| WL-07 — Canonical classifier | #11 |
+| WL-08 — Tolerant normalizers | #12 |
+| WL-09 — Fetch layer: mode detection + projects mode | #13 |
+| WL-10 — Fetch layer: fallback pagination | #14 |
+| WL-11 — Page shell, summary bar, cards, rows | #15 |
+| WL-12 — States: loading / empty / error panel / stale banner | #16 |
+| WL-13 — Controller: poll loop, controls, persistence | #17 |
+| WL-14 — Accessibility pass | #18 |
+| WL-15 — Lifecycle hardening + lifecycle tests | #19 |
+| WL-16 — README | #20 |
+| WL-17 — Ship-readiness gate | #21 |
+| US-1 — Global + per-project bucket counts | #22 |
+| US-2 — Question text + deep-link | #23 |
+| US-3 — No double counting | #24 |
+| US-4 — Cadence control + hidden-tab pause | #25 |
+| US-5 — Error panel / stale banner | #26 |
+| US-6 — Phone + keyboard usability | #27 |
+| US-7 — Self-service install from README | #28 |
+| US-8 — Clean enable/disable lifecycle | #29 |
 
 ## 7. Handoff notes
 
