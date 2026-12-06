@@ -64,6 +64,8 @@ Net effect: whenever stuck/error conversations exist, this app's **Needs you
 count is lower** than the server's `needs_you` count, and a **Stalled** bucket
 appears that the server UI does not have. This is intentional, not a bug.
 
+![Needs-you and Stalled rows are tinted; every other row is not](images/02b-tinted-rows-real.png)
+
 ## Two data modes: projects vs fallback
 
 The app picks its data source automatically:
