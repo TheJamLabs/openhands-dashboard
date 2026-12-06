@@ -1,0 +1,11 @@
+{
+ "llm_api_key_is_set": true,
+ "active_profile": "qwen-3.8-27b",
+ "active_agent_profile_id": "87c8883c-4526-4fc0-8d86-a4a3ed709f6d",
+ "misc_settings": {
+  "app_preferences": {
+   "language": "en"
+  }
+ },
+ "_note": "trimmed for research; full settings contain masked credentials"
+}

@@ -1,0 +1,233 @@
+{
+ "paths": {
+  "/api/conversations/search": {
+   "get": {
+    "tags": [
+     "Conversations"
+    ],
+    "summary": "Search Conversations",
+    "description": "Search / List conversations",
+    "operationId": "search_conversations_api_conversations_search_get",
+    "security": [
+     {
+      "APIKeyHeader": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "page_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Optional next_page_id from the previously returned page"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 100,
+       "exclusiveMinimum": 0,
+       "title": "The max number of results in the page",
+       "default": 100
+      }
+     },
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "$ref": "#/components/schemas/ConversationExecutionStatus"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Optional filter by conversation execution status"
+      }
+     },
+     {
+      "name": "sort_order",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "$ref": "#/components/schemas/ConversationSortOrder",
+       "title": "Sort order for conversations",
+       "default": "CREATED_AT_DESC"
+      }
+     },
+     {
+      "name": "include_skills",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "title": "Whether to include ``agent.agent_context.skills`` in the response. Default ``false`` (breaking change as of this release): skills are trimmed to ``[]`` on the wire because no known consumer reads them from HTTP responses, and a stock agent inlines ~260 KB of skill content per fetch. Pass ``true`` to opt back into the legacy full-payload shape \u2014 useful only for callers that still rely on ``RemoteConversation.agent.agent_context.skills`` round-tripping over the wire. The persisted conversation state on disk and the in-memory runtime copy are untouched either way.",
+       "default": false
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConversationPage"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/settings/experimental": {
+   "get": {
+    "tags": [
+     "Settings"
+    ],
+    "summary": "List Experimental Features",
+    "description": "List the features the user can turn on or off, and whether each is on.",
+    "operationId": "list_experimental_features_api_settings_experimental_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ExperimentalFeature"
+         },
+         "type": "array",
+         "title": "Response List Experimental Features Api Settings Experimental Get"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "APIKeyHeader": []
+     }
+    ]
+   }
+  },
+  "/api/settings/experimental/{key}": {
+   "patch": {
+    "tags": [
+     "Settings"
+    ],
+    "summary": "Update Experimental Feature",
+    "description": "Turn a feature on or off.",
+    "operationId": "update_experimental_feature_api_settings_experimental__key__patch",
+    "security": [
+     {
+      "APIKeyHeader": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "key",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ExperimentalFeatureUpdate"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ExperimentalFeature"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "There is no feature with this key"
+     },
+     "409": {
+      "description": "The settings file cannot be read"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "schemas": {
+   "ConversationExecutionStatus": {
+    "type": "string",
+    "enum": [
+     "idle",
+     "running",
+     "paused",
+     "waiting_for_confirmation",
+     "finished",
+     "error",
+     "stuck",
+     "deleting"
+    ],
+    "title": "ConversationExecutionStatus",
+    "description": "Enum representing the current execution state of the conversation."
+   },
+   "ConversationSortOrder": {
+    "type": "string",
+    "enum": [
+     "CREATED_AT",
+     "UPDATED_AT",
+     "CREATED_AT_DESC",
+     "UPDATED_AT_DESC"
+    ],
+    "title": "ConversationSortOrder",
+    "description": "Enum for conversation sorting options."
+   }
+  }
+ },
+ "_note": "trimmed from full GET /openapi.json of the local agent server v1.64.1; projects routes are include_in_schema=False"
+}
