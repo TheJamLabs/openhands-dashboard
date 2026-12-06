@@ -22,3 +22,14 @@ Visual contract: `.agents/design.md` + `DESIGN.md`.
 | WL-15 | #19 | done | extension.js (generation counter, disposer chain), test/lifecycle.test.js | lifecycle tests green; issue closed |
 | WL-16 | #20 | done | README.md | commit 843fa0f; issue closed |
 | WL-17 | #21 | done | test/harness.html, .agents/screenshots/ (15 PNGs), README QA note | 85 tests green; validator passed; screenshots captured for visual-reviewer |
+## Fix-pass round 1 (visual review VB-1 / VB-2)
+
+| Finding | Issue | Fix | Files | Validation |
+|---|---|---|---|---|
+| VB-1 — summary chips missing emoji dot (design.md §4.2 / C2) | #30 | `renderChips` now prepends `BUCKET_META[bucket].emoji` span; order dot → bold label → count | extension.js (~653), CSS block | unit test `VB-1` in test/ui.test.js green; screenshot 16 |
+| VB-2 — tint fill on Working/Idle/Resolved chips (design.md §4.1 / C1) | #31 | `as-tinted` class scoped to needs-you/stalled buckets with count > 0 | extension.js (renderChips), test/ui.test.js | unit test `VB-2` in test/ui.test.js green |
+
+- Full suite: 101 tests green (6 files). Validator: passed.
+- Screenshot: `.agents/screenshots/16-vb-fix-summary-chips.png` (ready-projects-expanded, 1440px, after fix).
+- Harness: `ready-projects-expanded` now waits for `.as-card` before clicking toggles (was clicking empty shell).
+- Commit `353c8d8` on main (pushed); issues #30/#31 closed; board items Done.
