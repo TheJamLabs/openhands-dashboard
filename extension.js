@@ -474,16 +474,493 @@ async function fetchData(host) {
 // createController — state + poll loop + render + dispose (§7–§9)
 // ---------------------------------------------------------------------------
 
+const BUCKET_COLOR_VAR = {
+  needs_you: "--as-bucket-needs",
+  stalled: "--as-bucket-stalled",
+  working: "--as-bucket-working",
+  idle: "--as-bucket-idle",
+  resolved: "--as-bucket-resolved",
+  other: "--as-bucket-other",
+};
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = text;
+  return node;
+}
+
+function formatClock(date) {
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+function formatRelative(iso, now = Date.now()) {
+  if (!iso) return "";
+  const time = Date.parse(iso);
+  if (Number.isNaN(time)) return "";
+  const seconds = Math.max(0, Math.round((now - time) / 1000));
+  if (seconds < 60) return "just now";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}
+
+function pollLabel(ms) {
+  const choice = POLL_CHOICES.find((c) => c.value === String(ms));
+  return choice ? choice.label : `${Math.round(ms / 1000)}s`;
+}
+
+function countRows(rows) {
+  const counts = Object.fromEntries(BUCKETS.map((bucket) => [bucket, 0]));
+  for (const row of rows) counts[row.bucket] = (counts[row.bucket] ?? 0) + 1;
+  return counts;
+}
+
+function allRowsOf(snapshot) {
+  const rows = [...snapshot.unassigned];
+  for (const project of snapshot.projects) {
+    if (project.coordinator) rows.push(project.coordinator);
+    rows.push(...project.members);
+  }
+  return rows;
+}
+
 function createController(host, root, storage) {
-  return null; // placeholder, filled in by WL-11..WL-15
+  const backendId = host.backend && str(host.backend.id) ? host.backend.id : "unknown";
+  const pollKey = `${STORAGE_PREFIX}${backendId}::poll`;
+  const expandedKey = `${STORAGE_PREFIX}${backendId}::expanded`;
+
+  // Per-mount ownership (§9): generation counter, disposer chain, no module state.
+  let generation = 0;
+  let disposed = false;
+  let timer = null;
+  let inFlight = false;
+
+  let snapshot = null; // last good snapshot
+  let lastUpdated = null; // Date of last success
+  let pageError = null; // { kind, message } when no snapshot exists
+  let staleError = null; // { message } when a snapshot exists but a refresh failed
+  let loading = true;
+
+  let pollMs = readPoll();
+  const expanded = readExpanded();
+
+  function readPoll() {
+    try {
+      const value = storage.getItem(pollKey);
+      if (value !== null && POLL_CHOICES.some((c) => c.value === value)) return Number(value);
+    } catch {
+      // storage unavailable (private mode etc.) — fall through to default
+    }
+    return DEFAULT_POLL_MS;
+  }
+
+  function readExpanded() {
+    try {
+      const value = storage.getItem(expandedKey);
+      if (value !== null) {
+        const parsed = JSON.parse(value);
+        if (Array.isArray(parsed)) return new Set(parsed.filter((id) => typeof id === "string"));
+      }
+    } catch {
+      // ignore malformed persisted state
+    }
+    return new Set(); // default: cards collapsed
+  }
+
+  function persistExpanded() {
+    try {
+      storage.setItem(expandedKey, JSON.stringify([...expanded]));
+    } catch {
+      // persistence is best-effort
+    }
+  }
+
+  function isStale() {
+    return staleError !== null && snapshot !== null;
+  }
+
+  function buildDom() {
+    root.replaceChildren();
+    root.classList.add("agent-status-root");
+
+    const header = el("header", "as-header");
+    const heading = el("div");
+    heading.append(el("h1", "as-title", "Agent status"));
+    heading.append(el("p", "as-subtitle", "Read-only board of every conversation, grouped by project."));
+    const updatedLine = el("p", "as-updated");
+    heading.append(updatedLine);
+
+    const controls = el("div", "as-controls");
+    const refreshButton = el("button", "as-refresh", "Refresh now");
+    refreshButton.type = "button";
+    const pollLabelEl = el("label", "as-poll-label", "Poll");
+    const pollSelect = el("select", "as-poll-select");
+    pollSelect.setAttribute("aria-label", "Refresh interval");
+    for (const choice of POLL_CHOICES) {
+      const option = el("option", null, choice.label);
+      option.value = choice.value;
+      pollSelect.append(option);
+    }
+    pollSelect.value = String(pollMs);
+    pollLabelEl.append(pollSelect);
+    controls.append(refreshButton, pollLabelEl);
+    header.append(heading, controls);
+
+    const staleBanner = el("div", "as-banner as-stale");
+    staleBanner.hidden = true;
+    const truncationBanner = el("div", "as-banner");
+    truncationBanner.hidden = true;
+    const flagOffBanner = el("div", "as-banner");
+    flagOffBanner.hidden = true;
+    flagOffBanner.textContent =
+      "Projects API is off — showing tag-based fallback. Enable it under Settings → Experimental features → Projects.";
+
+    const summary = el("div", "as-summary");
+    summary.setAttribute("role", "region");
+    summary.setAttribute("aria-label", "Global status counts");
+
+    const content = el("div", "as-cards");
+    const footer = el("footer", "as-footer");
+
+    root.append(header, staleBanner, truncationBanner, flagOffBanner, summary, content, footer);
+
+    refreshButton.addEventListener("click", () => {
+      refresh();
+    });
+    pollSelect.addEventListener("change", () => {
+      pollMs = Number(pollSelect.value);
+      try {
+        storage.setItem(pollKey, String(pollMs));
+      } catch {
+        // best-effort
+      }
+      scheduleNext();
+      render();
+    });
+
+    const dom = { header, updatedLine, refreshButton, pollSelect, staleBanner, truncationBanner, flagOffBanner, summary, content, footer };
+    return dom;
+  }
+
+  const dom = buildDom();
+
+  function renderChips(container, rows, { emphasized }) {
+    container.replaceChildren();
+    const counts = countRows(rows);
+    for (const bucket of BUCKET_ORDER) {
+      const count = counts[bucket];
+      if (bucket === "other" && count === 0) continue; // design §4.2: Other hidden at zero
+      const chip = el("span", "as-chip");
+      chip.style.setProperty("--bucket-color", `var(${BUCKET_COLOR_VAR[bucket]})`);
+      if (count > 0) chip.classList.add("as-tinted");
+      if (bucket === "needs_you") chip.classList.add("as-needs");
+      if (bucket === "stalled") chip.classList.add("as-stalled");
+      if (emphasized && (bucket === "needs_you" || bucket === "stalled")) chip.classList.add("as-emphasized");
+      if (count === 0) chip.classList.add("as-dim");
+      chip.append(el("span", "as-chip-count", String(count)));
+      chip.append(el("span", null, BUCKET_META[bucket].label));
+      container.append(chip);
+    }
+  }
+
+  function renderSkeleton() {
+    const chips = el("div", "as-summary");
+    chips.setAttribute("role", "region");
+    chips.setAttribute("aria-label", "Global status counts");
+    for (let i = 0; i < 6; i += 1) chips.append(el("span", "as-skeleton as-skeleton-chip"));
+    const cards = el("div", "as-cards");
+    cards.append(el("div", "as-skeleton as-skeleton-card"), el("div", "as-skeleton as-skeleton-card"));
+    dom.summary.replaceWith(chips);
+    dom.content.replaceWith(cards);
+    dom.summary = chips;
+    dom.content = cards;
+  }
+
+  function renderRow(row) {
+    const rowEl = el("div", "as-row");
+    if (row.bucket === "needs_you") rowEl.classList.add("as-tinted-needs");
+    if (row.bucket === "stalled") rowEl.classList.add("as-tinted-stalled");
+
+    const link = el("a", "as-row-title", row.title);
+    link.href = `/conversations/${encodeURIComponent(row.id)}`;
+    link.title = row.title;
+
+    const bucket = el("span", "as-row-bucket");
+    bucket.style.setProperty("--bucket-color", `var(${BUCKET_COLOR_VAR[row.bucket]})`);
+    bucket.append(el("span", "as-chip-count", BUCKET_META[row.bucket].emoji));
+    bucket.append(el("span", null, BUCKET_META[row.bucket].label));
+
+    const status = el("span", "as-row-status", row.executionStatus ?? "unknown");
+    const time = el("span", "as-row-time", formatRelative(row.updatedAt));
+
+    rowEl.append(link, bucket, status, time);
+    if (row.bucket === "needs_you" && row.ask) {
+      rowEl.append(el("span", "as-row-ask", row.ask));
+    }
+    return rowEl;
+  }
+
+  function renderCard(project, mode) {
+    const card = el("section", "as-card");
+    const rows = [];
+    if (project.coordinator) rows.push(project.coordinator);
+    rows.push(...project.members);
+    const counts = countRows(rows);
+
+    const toggle = el("button", "as-card-toggle");
+    toggle.type = "button";
+    const isExpanded = expanded.has(project.id);
+    toggle.setAttribute("aria-expanded", String(isExpanded));
+
+    const nameEl = el("h2", "as-card-name", project.name);
+    if (mode === "fallback" || project.id === project.name) nameEl.classList.add("as-mono");
+    toggle.append(nameEl);
+
+    if (project.description) toggle.append(el("p", "as-card-desc", project.description));
+    if (project.coordinator) toggle.append(el("span", "as-badge", "Coordinator"));
+
+    const cardCounts = el("span", "as-card-counts");
+    for (const bucket of BUCKET_ORDER) {
+      const count = counts[bucket];
+      if (count === 0) continue;
+      const chip = el("span", "as-count-chip");
+      chip.style.setProperty("--bucket-color", `var(${BUCKET_COLOR_VAR[bucket]})`);
+      chip.title = BUCKET_META[bucket].label;
+      chip.setAttribute("aria-label", `${BUCKET_META[bucket].label}: ${count}`);
+      chip.append(el("span", null, BUCKET_META[bucket].emoji));
+      chip.append(el("span", null, String(count)));
+      cardCounts.append(chip);
+    }
+    toggle.append(cardCounts);
+    toggle.append(el("span", "as-chevron", isExpanded ? "▾" : "▸"));
+
+    const body = el("div", "as-card-body");
+    body.hidden = !isExpanded;
+    toggle.addEventListener("click", () => {
+      const nowExpanded = toggle.getAttribute("aria-expanded") !== "true";
+      toggle.setAttribute("aria-expanded", String(nowExpanded));
+      body.hidden = !nowExpanded;
+      toggle.querySelector(".as-chevron").textContent = nowExpanded ? "▾" : "▸";
+      if (nowExpanded) expanded.add(project.id);
+      else expanded.delete(project.id);
+      persistExpanded();
+    });
+
+    if (project.error) {
+      const errorRow = el("p", "as-card-error", `Could not load this project (${project.error}) — will retry on next refresh.`);
+      body.append(errorRow);
+    } else if (rows.length === 0) {
+      body.append(el("p", "as-card-error", "No conversations in this project."));
+    } else {
+      for (const row of rows) body.append(renderRow(row));
+    }
+
+    card.append(toggle, body);
+    return card;
+  }
+
+  function renderUnassignedCard(rows) {
+    const pseudo = {
+      id: "unassigned",
+      name: "Unassigned",
+      description: "",
+      coordinator: null,
+      members: rows,
+      error: null,
+    };
+    return renderCard(pseudo, "fallback");
+  }
+
+  function renderErrorPanel() {
+    dom.summary.replaceChildren();
+    dom.content.replaceChildren();
+    const panel = el("div", "as-panel");
+    panel.append(el("p", "as-panel-title", "Can't reach the agent server"));
+    panel.append(el("p", "as-panel-detail", `${pageError.kind}: ${pageError.message}`));
+    panel.append(el("p", "as-panel-hint", "Check that the Agent Canvas backend is running, then retry."));
+    const retry = el("button", "as-refresh", "Retry");
+    retry.type = "button";
+    retry.addEventListener("click", () => {
+      refresh();
+    });
+    panel.append(retry);
+    dom.content.append(panel);
+  }
+
+  function renderEmpty(mode) {
+    dom.content.replaceChildren();
+    const empty = el("div", "as-empty");
+    empty.append(
+      el("p", "as-panel-title", mode === "fallback" ? "No conversations found" : "No projects yet"),
+    );
+    empty.append(el("p", "as-panel-hint", "Start a conversation in Agent Canvas to see it here."));
+    dom.content.append(empty);
+  }
+
+  function render() {
+    if (disposed) return;
+
+    dom.updatedLine.textContent = lastUpdated
+      ? `Updated ${formatClock(lastUpdated)} · every ${pollLabel(pollMs)}`
+      : pollMs === 0
+        ? "Auto-refresh off"
+        : "Loading…";
+    dom.refreshButton.disabled = inFlight;
+
+    dom.staleBanner.hidden = !isStale();
+    if (isStale()) {
+      dom.staleBanner.textContent = `Last updated ${
+        lastUpdated ? formatClock(lastUpdated) : "unknown"
+      } — refresh failed. Showing the last good snapshot.`;
+    }
+    dom.truncationBanner.hidden = !(snapshot && snapshot.truncated);
+    if (snapshot && snapshot.truncated) {
+      dom.truncationBanner.textContent = `Showing the ${snapshot.uniqueCount} most recently updated conversations (cap 1,000).`;
+    }
+    dom.flagOffBanner.hidden = !(snapshot && snapshot.mode === "fallback");
+
+    if (loading && !snapshot) {
+      renderSkeleton();
+      dom.footer.textContent = "";
+      return;
+    }
+
+    if (!snapshot) {
+      renderErrorPanel();
+      dom.footer.textContent = "";
+      return;
+    }
+
+    const rows = allRowsOf(snapshot);
+    renderChips(dom.summary, rows, { emphasized: true });
+
+    dom.content.replaceChildren();
+    const cards = snapshot.projects.map((project) => renderCard(project, snapshot.mode));
+    if (snapshot.unassigned.length > 0) cards.push(renderUnassignedCard(snapshot.unassigned));
+    if (cards.length === 0) {
+      renderEmpty(snapshot.mode);
+    } else {
+      for (const card of cards) dom.content.append(card);
+    }
+
+    dom.footer.textContent =
+      `Updated ${lastUpdated ? formatClock(lastUpdated) : "—"} · mode: ${
+        snapshot.mode === "fallback" ? "fallback (tags)" : "projects API"
+      }`;
+  }
+
+  function isCurrent(gen) {
+    return !disposed && gen === generation;
+  }
+
+  async function refresh() {
+    if (disposed || inFlight) return; // single-flight
+    inFlight = true;
+    const gen = generation;
+    render();
+    let result;
+    let error = null;
+    try {
+      result = await fetchData(host);
+    } catch (err) {
+      error = err;
+    }
+    if (!isCurrent(gen)) return; // late response after dispose/remount: drop
+    inFlight = false;
+    if (error) {
+      pageError = {
+        kind: error.status ? `HTTP ${error.status}` : error instanceof TypeError ? "network" : "error",
+        message: error.message ?? String(error),
+      };
+      loading = false;
+      if (snapshot) {
+        staleError = { message: pageError.message };
+        pageError = null;
+      }
+    } else {
+      snapshot = result;
+      lastUpdated = new Date();
+      staleError = null;
+      pageError = null;
+      loading = false;
+    }
+    render();
+    scheduleNext();
+  }
+
+  function scheduleNext() {
+    if (disposed) return;
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (pollMs === 0 || document.hidden) return; // off, or hidden-tab pause
+    timer = setTimeout(() => {
+      timer = null;
+      refresh();
+    }, pollMs);
+  }
+
+  function onVisibilityChange() {
+    if (document.hidden) {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    } else {
+      refresh(); // immediate refresh when the tab becomes visible again
+    }
+  }
+  document.addEventListener("visibilitychange", onVisibilityChange);
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    generation += 1; // invalidate in-flight handlers (§9 order)
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+    root.replaceChildren();
+    root.classList.remove("agent-status-root");
+  }
+
+  refresh(); // first paint: loading skeleton, then data
+  render();
+
+  return { dispose, refresh, get snapshot() { return snapshot; } };
 }
 
 // ---------------------------------------------------------------------------
 // mountStatus — build DOM skeleton, inject <style>, start controller
 // ---------------------------------------------------------------------------
 
-function mountStatus({ container }) {
-  return () => {}; // placeholder, filled in by WL-11..WL-15
+function mountStatus(host, { container }) {
+  const root = document.createElement("div");
+  container.append(root);
+
+  const style = document.createElement("style");
+  style.setAttribute("data-agent-status", "");
+  style.textContent = STYLES;
+  document.head.append(style);
+
+  let storage;
+  try {
+    storage = window.localStorage;
+  } catch {
+    storage = { getItem: () => null, setItem: () => {} };
+  }
+
+  const controller = createController(host, root, storage);
+  return () => {
+    controller.dispose();
+    style.remove(); // disposer chain step 3 (§9)
+    container.replaceChildren(); // step 4
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -516,6 +993,6 @@ export function activate(host) {
   if (!host || host.apiVersion !== "1") {
     throw new Error("agent-status requires Canvas host API version 1");
   }
-  const unregister = host.registerPage("status", mountStatus);
+  const unregister = host.registerPage("status", (ctx) => mountStatus(host, ctx));
   return unregister;
 }

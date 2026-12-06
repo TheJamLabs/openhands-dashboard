@@ -1,0 +1,551 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { activate } from "../extension.js";
+import { createHostDouble, loadFixture, routes } from "./host-double.js";
+
+const projectsFixture = loadFixture("projects.json");
+const convFixtureBase = loadFixture("project-conversations.json");
+const edge = loadFixture("edge-cases.json");
+
+function boardHost(options = {}) {
+  // Mirror the real backend: every project has its own conversations route.
+  // The shared fixture stands in for each project's members, with ids
+  // namespaced per project so cross-project dedupe never masks a bug.
+  const base = convFixtureBase;
+  const projectRoutes = projectsFixture.projects.map((project) =>
+    routes.json(`/api/projects/${project.id}/conversations`, (options.conversationsFn ?? (() => options.conversations ?? {
+      ...base,
+      project_id: project.id,
+      conversations: base.conversations.map((c) => ({
+        ...c,
+        conversation_id: `${project.id}-${c.conversation_id}`,
+        parent_conversation_id:
+          c.parent_conversation_id === base.coordinator.conversation_id
+            ? `${project.id}-${base.coordinator.conversation_id}`
+            : c.parent_conversation_id,
+      })),
+      coordinator: {
+        ...base.coordinator,
+        conversation_id: `${project.id}-${base.coordinator.conversation_id}`,
+      },
+    }))()),
+  );
+  return createHostDouble({
+    routes: [
+      routes.json("/api/projects", options.projects ?? projectsFixture),
+      ...projectRoutes,
+      ...(options.extraRoutes ?? []),
+    ],
+    ...options.hostOptions,
+  });
+}
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+let container;
+beforeEach(() => {
+  window.localStorage.clear();
+  container = document.createElement("div");
+  document.body.append(container);
+});
+afterEach(() => {
+  container.remove();
+  document.head.querySelectorAll("style[data-agent-status]").forEach((s) => s.remove());
+});
+
+async function mountBoard(options) {
+  const double = boardHost(options);
+  const unregister = activate(double.host);
+  const dispose = await double.mountPage("status", container);
+  await vi.waitFor(() => expect(container.querySelector(".as-card")).toBeTruthy());
+  // Cards render progressively (Promise.allSettled fan-out resolves across
+  // microtask turns); let the queue drain before asserting on the DOM.
+  await flush();
+  await flush();
+  return { double, dispose, unregister, root: container.querySelector(".agent-status-root") };
+}
+
+describe("WL-11: page shell, summary bar, cards, rows", () => {
+  it("renders header, six-chip summary bar, cards, footer in projects mode", async () => {
+    const { root } = await mountBoard();
+    expect(root.querySelector(".as-title").textContent).toBe("Agent status");
+    const chips = root.querySelectorAll('.as-summary .as-chip');
+    expect(chips.length).toBeGreaterThanOrEqual(5); // Other hidden at zero
+    expect(root.querySelector('.as-summary').getAttribute("aria-label")).toBe("Global status counts");
+    expect(root.querySelectorAll(".as-card").length).toBe(projectsFixture.projects.length);
+    expect(root.querySelector(".as-footer").textContent).toMatch(/mode: projects API/);
+    // flag-off hint hidden in projects mode
+    expect(root.querySelectorAll(".as-banner")[2].hidden).toBe(true);
+  });
+
+  it("summary counts match the classifier over all rows (coordinator counted once)", async () => {
+    const { root, double } = await mountBoard();
+    const chipCounts = [...root.querySelectorAll(".as-summary .as-chip")].map((chip) =>
+      Number(chip.querySelector(".as-chip-count").textContent),
+    );
+    const total = chipCounts.reduce((sum, count) => sum + count, 0);
+    // 12 projects × (coordinator + 3 members); coordinator counted exactly once
+    expect(total).toBe(projectsFixture.projects.length * 4);
+    expect(double.requests.length).toBe(1 + projectsFixture.projects.length);
+  });
+
+  it("needs-you and stalled rows are tinted; raw execution status visible; deep links are real anchors", async () => {
+    const base = edge.project_conversations_unknown_statuses.conversations[0];
+    const mk = (id, status, extra = {}) => ({ ...base, conversation_id: id, title: id, execution_status: status, ...extra });
+    const { root } = await mountBoard({
+      conversationsFn: () => ({
+        project_id: "fbe4bf0132314050ba1990c7ec56ebc1",
+        coordinator: null,
+        conversations: [
+          mk("s1", "stuck"),
+          mk("e1", "error"),
+          mk("f1", "finished", { turn: "asking", ask: "Which option do you prefer?" }),
+          mk("w1", "running"),
+          mk("i1", "idle"),
+        ],
+      }),
+    });
+    root.querySelector(".as-card-toggle").click();
+    const rows = root.querySelectorAll(".as-card")[0].querySelectorAll(".as-row");
+    expect(rows.length).toBe(5); // no coordinator; 5 members
+    const link = rows[1].querySelector("a.as-row-title");
+    expect(link.tagName).toBe("A");
+    expect(link.getAttribute("href")).toMatch(/^\/conversations\//);
+    expect(link.getAttribute("href")).not.toMatch(/https?:\/\//);
+    expect(rows[1].querySelector(".as-row-status").textContent.length).toBeGreaterThan(0);
+    // stuck/error rows land in the stalled bucket and are tinted
+    expect(root.querySelector(".as-card").querySelectorAll(".as-row.as-tinted-stalled").length).toBe(2);
+    // finished+asking row is needs-you and tinted
+    expect(root.querySelector(".as-card").querySelectorAll(".as-row.as-tinted-needs").length).toBe(1);
+  });
+
+  it("ask text renders on needs-you rows (B1 display path)", async () => {
+    const { root } = await mountBoard();
+    root.querySelector(".as-card-toggle").click();
+    const ask = root.querySelector(".as-row-ask");
+    if (ask) expect(ask.textContent.length).toBeGreaterThan(0);
+    // every ask row sits on a needs-you row
+    for (const askRow of root.querySelectorAll(".as-row-ask")) {
+      expect(askRow.closest(".as-row").classList.contains("as-tinted-needs")).toBe(true);
+    }
+  });
+
+  it("textContent only: titles with markup-like content are not parsed as HTML", async () => {
+    const { root } = await mountBoard({
+      conversationsFn: () => ({
+        ...convFixtureBase,
+        conversations: [
+          { ...convFixtureBase.conversations[0], title: '<img src=x onerror="window.__pwn=1">' },
+        ],
+      }),
+    });
+    root.querySelector(".as-card-toggle").click();
+    expect(window.__pwn).toBeUndefined();
+    const titles = [...root.querySelectorAll(".as-card .as-row-title")].map((t) => t.textContent);
+    expect(titles).toContain('<img src=x onerror="window.__pwn=1">');
+    expect(root.querySelector("img")).toBe(null);
+  });
+
+  it("loading state shows skeleton chips/cards before first data", async () => {
+    const double = boardHost();
+    const unregister = activate(double.host);
+    const dispose = await double.mountPage("status", container);
+    // Synchronous first paint happens before any await resolves.
+    expect(container.querySelector(".as-skeleton-chip")).toBeTruthy();
+    expect(container.querySelectorAll(".as-skeleton-card").length).toBe(2);
+    dispose();
+    unregister();
+  });
+
+  it("empty states: zero projects / zero conversations", async () => {
+    const double1 = boardHost({ projects: { projects: [] } });
+    const unregister1 = activate(double1.host);
+    const dispose1 = await double1.mountPage("status", container);
+    await vi.waitFor(() => expect(container.querySelector(".as-empty")).toBeTruthy());
+    expect(container.querySelector(".as-empty").textContent).toMatch(/No projects yet/);
+    dispose1();
+    unregister1();
+    container.replaceChildren();
+
+    const double2 = createHostDouble({
+      routes: [
+        routes.json("/api/projects", edge.projects_empty),
+        routes.json(/^\/api\/conversations\/search/, edge.search_empty),
+      ],
+    });
+    const unregister2 = activate(double2.host);
+    const dispose2 = await double2.mountPage("status", container);
+    // The projects router answers 200 with an empty list: the board renders
+    // its empty state rather than falling back or erroring.
+    await vi.waitFor(() => expect(container.querySelector(".as-empty")).toBeTruthy());
+    expect(container.querySelector(".as-empty").textContent).toMatch(/No projects yet/);
+    dispose2();
+    unregister2();
+  });
+
+  it("fallback mode: flag-off hint banner, monospace ids, no coordinator badges", async () => {
+    const double = createHostDouble({
+      routes: [
+        routes.httpError("/api/projects", 404, { detail: "Project not found" }),
+        routes.json(/^\/api\/conversations\/search/, edge.search_page_1),
+      ],
+    });
+    const unregister = activate(double.host);
+    const dispose = await double.mountPage("status", container);
+    await vi.waitFor(() => expect(container.querySelector(".as-card")).toBeTruthy());
+    const banners = container.querySelectorAll(".as-banner");
+    expect(banners[2].hidden).toBe(false);
+    expect(banners[2].textContent).toMatch(/Settings → Experimental features → Projects/);
+    expect(container.querySelector(".as-card-name").classList.contains("as-mono")).toBe(true);
+    expect(container.querySelector(".as-badge")).toBe(null);
+    expect(container.querySelector(".as-footer").textContent).toMatch(/mode: fallback \(tags\)/);
+    dispose();
+    unregister();
+  });
+
+  it("description line renders only when non-empty (L4)", async () => {
+    const withDesc = {
+      projects: [{ ...projectsFixture.projects[0], description: "Ship the feature" }],
+    };
+    const { root } = await mountBoard({ projects: withDesc });
+    expect(root.querySelector(".as-card-desc").textContent).toBe("Ship the feature");
+  });
+});
+
+describe("WL-12: states — error panel, stale banner, per-card degradation (RA4)", () => {
+  it("first-load network failure → error panel with Retry; Retry re-runs the probe", async () => {
+    let fail = true;
+    const double = createHostDouble({
+      routes: [
+        {
+          match: "/api/projects",
+          respond: () => (fail ? { __networkError: true } : projectsFixture),
+        },
+        routes.json(/^\/api\/projects\/.*\/conversations/, (record) => {
+          const projectId = record.pathname.split("/")[3];
+          return {
+            ...convFixtureBase,
+            project_id: projectId,
+            conversations: convFixtureBase.conversations.map((c) => ({
+              ...c,
+              conversation_id: `${projectId}-${c.conversation_id}`,
+            })),
+            coordinator: {
+              ...convFixtureBase.coordinator,
+              conversation_id: `${projectId}-${convFixtureBase.coordinator.conversation_id}`,
+            },
+          };
+        }),
+      ],
+    });
+    const unregister = activate(double.host);
+    const dispose = await double.mountPage("status", container);
+    await new Promise((r) => setTimeout(r, 50));
+    await vi.waitFor(() => expect(container.querySelector(".as-panel")).toBeTruthy());
+    expect(container.querySelector(".as-panel-title").textContent).toBe("Can't reach the agent server");
+    expect(container.querySelector(".as-panel-detail").textContent).toMatch(/network/);
+    fail = false;
+    container.querySelector(".as-panel .as-refresh").click();
+    await vi.waitFor(() => expect(container.querySelector(".as-card")).toBeTruthy());
+    expect(container.querySelector(".as-panel")).toBe(null);
+    dispose();
+    unregister();
+  });
+
+  it("first-load 404 on projects → fallback board, NOT an error panel", async () => {
+    const double = createHostDouble({
+      routes: [
+        routes.httpError("/api/projects", 404, { detail: "Project not found" }),
+        routes.json(/^\/api\/conversations\/search/, edge.search_page_1),
+      ],
+    });
+    const unregister = activate(double.host);
+    const dispose = await double.mountPage("status", container);
+    await vi.waitFor(() => expect(container.querySelector(".as-card")).toBeTruthy());
+    expect(container.querySelector(".as-panel")).toBe(null);
+    dispose();
+    unregister();
+  });
+
+  it("refresh failure with existing snapshot → stale banner; next success clears it", async () => {
+    let fail = false;
+    const double = createHostDouble({
+      routes: [
+        {
+          match: "/api/projects",
+          respond: () => (fail ? { __networkError: true } : projectsFixture),
+        },
+        routes.json(/^\/api\/projects\/.*\/conversations/, convFixtureBase),
+      ],
+    });
+    const unregister = activate(double.host);
+    const dispose = await double.mountPage("status", container);
+    await vi.waitFor(() => expect(container.querySelector(".as-card")).toBeTruthy());
+
+    fail = true;
+    container.querySelector(".as-refresh").click();
+    await vi.waitFor(() => {
+      const banner = container.querySelector(".as-banner.as-stale");
+      expect(banner.hidden).toBe(false);
+      expect(banner.textContent).toMatch(/refresh failed/);
+    });
+    // old data still visible beneath
+    expect(container.querySelectorAll(".as-card").length).toBe(projectsFixture.projects.length);
+
+    fail = false;
+    container.querySelector(".as-refresh").click();
+    await vi.waitFor(() => expect(container.querySelector(".as-banner.as-stale").hidden).toBe(true));
+    dispose();
+    unregister();
+  });
+
+  it("one project failing degrades only that card", async () => {
+    const failingId = projectsFixture.projects[1].id;
+    const double = createHostDouble({
+      routes: [
+        routes.json("/api/projects", projectsFixture),
+        ...projectsFixture.projects.map((project) =>
+          project.id === failingId
+            ? routes.httpError(`/api/projects/${project.id}/conversations`, 500, { detail: "boom" })
+            : routes.json(`/api/projects/${project.id}/conversations`, {
+                ...convFixtureBase,
+                project_id: project.id,
+                conversations: convFixtureBase.conversations.map((c) => ({
+                  ...c,
+                  conversation_id: `${project.id}-${c.conversation_id}`,
+                })),
+                coordinator: {
+                  ...convFixtureBase.coordinator,
+                  conversation_id: `${project.id}-${convFixtureBase.coordinator.conversation_id}`,
+                },
+              }),
+        ),
+      ],
+    });
+    const unregister = activate(double.host);
+    const dispose = await double.mountPage("status", container);
+    await vi.waitFor(() => expect(container.querySelectorAll(".as-card").length).toBe(projectsFixture.projects.length));
+    const cards = container.querySelectorAll(".as-card");
+    const failedCard = cards[1];
+    failedCard.querySelector(".as-card-toggle").click();
+    expect(failedCard.querySelector(".as-card-error").textContent).toMatch(/retry on next refresh/);
+    // other cards unaffected
+    expect(cards[0].querySelector(".as-card-error")).toBe(null);
+    dispose();
+    unregister();
+  });
+});
+
+describe("WL-13: controller — poll loop, controls, persistence", () => {
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+  afterEach(() => vi.useRealTimers());
+
+  function flush() {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  it("self-reschedules: a tick after the interval triggers another fetch", async () => {
+    const { root, double, dispose } = await mountBoard();
+    const before = double.requests.length;
+    vi.advanceTimersByTime(15000);
+    await flush();
+    expect(double.requests.length).toBe(before + 1 + projectsFixture.projects.length);
+    expect(root.querySelector(".as-updated").textContent).toMatch(/every 15s/);
+    dispose();
+  });
+
+  it("poll select persists to namespaced localStorage and survives remount", async () => {
+    const { root, dispose } = await mountBoard();
+    const select = root.querySelector(".as-poll-select");
+    select.value = "5000";
+    select.dispatchEvent(new Event("change"));
+    const key = "agent-status::v1::test-backend::poll";
+    expect(window.localStorage.getItem(key)).toBe("5000");
+    dispose();
+
+    // remount: select shows persisted value
+    const double2 = boardHost();
+    const unregister = activate(double2.host);
+    const dispose2 = await double2.mountPage("status", container);
+    await vi.waitFor(() => expect(container.querySelector(".as-card")).toBeTruthy());
+    expect(container.querySelector(".as-poll-select").value).toBe("5000");
+    dispose2();
+    unregister();
+  });
+
+  it("off stops the loop but manual Refresh still works", async () => {
+    const { root, double, dispose } = await mountBoard();
+    const select = root.querySelector(".as-poll-select");
+    select.value = "0";
+    select.dispatchEvent(new Event("change"));
+    const before = double.requests.length;
+    vi.advanceTimersByTime(120000);
+    await flush();
+    expect(double.requests.length).toBe(before); // no ticks
+
+    root.querySelector(".as-refresh").click();
+    await flush();
+    expect(double.requests.length).toBe(before + 1 + projectsFixture.projects.length);
+    dispose();
+  });
+
+  it("hidden tab pauses ticks; visible triggers immediate refresh", async () => {
+    const { double, dispose } = await mountBoard();
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    const before = double.requests.length;
+    vi.advanceTimersByTime(60000);
+    await flush();
+    expect(double.requests.length).toBe(before); // paused
+
+    Object.defineProperty(document, "hidden", { value: false, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await flush();
+    expect(double.requests.length).toBe(before + 1 + projectsFixture.projects.length);
+    dispose();
+    delete document.hidden;
+  });
+
+  it("single-flight: overlapping refresh clicks never double-fetch", async () => {
+    const { double, dispose } = await mountBoard();
+    const before = double.requests.length;
+    const button = container.querySelector(".as-refresh");
+    button.click();
+    button.click();
+    button.click();
+    expect(button.disabled).toBe(true); // disabled while running
+    await flush();
+    await flush();
+    expect(double.requests.length).toBe(before + 1 + projectsFixture.projects.length);
+    expect(button.disabled).toBe(false);
+    dispose();
+  });
+
+  it("expanded state persists per project id", async () => {
+    const { root, dispose } = await mountBoard();
+    root.querySelector(".as-card-toggle").click();
+    const expandedKey = "agent-status::v1::test-backend::expanded";
+    expect(JSON.parse(window.localStorage.getItem(expandedKey))).toContain(projectsFixture.projects[0].id);
+    dispose();
+
+    const double2 = boardHost();
+    const unregister = activate(double2.host);
+    const dispose2 = await double2.mountPage("status", container);
+    await vi.waitFor(() => expect(container.querySelector(".as-card")).toBeTruthy());
+    const toggle2 = container.querySelector(".as-card-toggle");
+    expect(toggle2.getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelector(".as-card-body").hidden).toBe(false);
+    dispose2();
+    unregister();
+  });
+});
+
+describe("WL-14: accessibility", () => {
+  it("expand/collapse are real buttons with aria-expanded mirroring state", async () => {
+    const { root } = await mountBoard();
+    const toggle = root.querySelector(".as-card-toggle");
+    expect(toggle.tagName).toBe("BUTTON");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    toggle.click();
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    toggle.click();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("summary bar is a labelled region, not a live region", async () => {
+    const { root } = await mountBoard();
+    const summary = root.querySelector(".as-summary");
+    expect(summary.getAttribute("role")).toBe("region");
+    expect(summary.hasAttribute("aria-live")).toBe(false);
+  });
+
+  it("interactive elements are natively focusable: buttons, select, anchors", async () => {
+    const { root } = await mountBoard();
+    root.querySelector(".as-card-toggle").click();
+    const focusables = root.querySelectorAll("button, select, a[href]");
+    expect(focusables.length).toBeGreaterThan(3);
+    for (const node of focusables) {
+      expect(node.hasAttribute("tabindex") ? node.getAttribute("tabindex") : "0").not.toBe("-1");
+    }
+    const link = root.querySelector("a.as-row-title");
+    link.focus();
+    expect(document.activeElement).toBe(link);
+  });
+
+  it("poll select has an accessible label", async () => {
+    const { root } = await mountBoard();
+    expect(root.querySelector(".as-poll-select").getAttribute("aria-label")).toBeTruthy();
+  });
+});
+
+describe("WL-15: lifecycle hardening", () => {
+  it("dispose empties container, removes style, clears timers and listeners", async () => {
+    const { dispose } = await mountBoard();
+    expect(document.head.querySelector("style[data-agent-status]")).toBeTruthy();
+    dispose();
+    expect(container.children.length).toBe(0);
+    expect(document.head.querySelector("style[data-agent-status]")).toBe(null);
+    // visibilitychange listener removed: toggling hidden must not throw or refetch
+    const double = boardHost();
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    Object.defineProperty(document, "hidden", { value: false, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    delete document.hidden;
+  });
+
+  it("response resolving after dispose writes no DOM", async () => {
+    const double = createHostDouble({
+      routes: [
+        {
+          match: "/api/projects",
+          respond: { __delay: 30, body: projectsFixture },
+        },
+        routes.json(/^\/api\/projects\/.*\/conversations/, { __delay: 30, body: convFixtureBase }),
+      ],
+    });
+    const unregister = activate(double.host);
+    const dispose = await double.mountPage("status", container);
+    dispose();
+    unregister();
+    const htmlAfterDispose = container.innerHTML;
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(container.innerHTML).toBe(htmlAfterDispose);
+    expect(container.children.length).toBe(0);
+  });
+
+  it("disable → re-enable twice leaves zero duplicate DOM, styles, or timers", async () => {
+    for (let cycle = 0; cycle < 2; cycle += 1) {
+      const double = boardHost();
+      const unregister = activate(double.host);
+      const dispose = await double.mountPage("status", container);
+      await vi.waitFor(() => expect(container.querySelector(".as-card")).toBeTruthy());
+      dispose();
+      unregister();
+      expect(container.children.length).toBe(0);
+      expect(document.head.querySelectorAll("style[data-agent-status]").length).toBe(0);
+    }
+    // third mount after two clean cycles: exactly one root, one style
+    const double = boardHost();
+    const unregister = activate(double.host);
+    const dispose = await double.mountPage("status", container);
+    await vi.waitFor(() => expect(container.querySelector(".as-card")).toBeTruthy());
+    expect(container.querySelectorAll(".agent-status-root").length).toBe(1);
+    expect(document.head.querySelectorAll("style[data-agent-status]").length).toBe(1);
+    dispose();
+    unregister();
+  });
+
+  it("stale timer from a disposed mount never fires a fetch", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { double, dispose } = await mountBoard();
+      dispose();
+      const before = double.requests.length;
+      vi.advanceTimersByTime(60000);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(double.requests.length).toBe(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

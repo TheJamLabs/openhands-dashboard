@@ -8,11 +8,32 @@ const projectsFixture = loadFixture("projects.json");
 const edge = loadFixture("edge-cases.json");
 
 function projectsHost({ extraRoutes = [] } = {}) {
-  const firstProject = projectsFixture.projects[0];
+  // Every project gets its own conversations route (the real backend answers
+  // per project); the shared fixture stands in for each project's members.
+  // extraRoutes go first: the double matches first-wins, so an override
+  // (e.g. a 500 for one project) beats the default route.
+  const convFixture = loadFixture("project-conversations.json");
   const defaultRoutes = [
     routes.json("/api/projects", projectsFixture),
-    routes.json(`/api/projects/${firstProject.id}/conversations`, loadFixture("project-conversations.json")),
     ...extraRoutes,
+    ...projectsFixture.projects.map((project) =>
+      routes.json(`/api/projects/${project.id}/conversations`, {
+        ...convFixture,
+        project_id: project.id,
+        conversations: convFixture.conversations.map((c) => ({
+          ...c,
+          conversation_id: `${project.id}-${c.conversation_id}`,
+          parent_conversation_id:
+            c.parent_conversation_id === convFixture.coordinator.conversation_id
+              ? `${project.id}-${convFixture.coordinator.conversation_id}`
+              : c.parent_conversation_id,
+        })),
+        coordinator: {
+          ...convFixture.coordinator,
+          conversation_id: `${project.id}-${convFixture.coordinator.conversation_id}`,
+        },
+      }),
+    ),
   ];
   return createHostDouble({ routes: defaultRoutes });
 }
@@ -269,7 +290,8 @@ describe("fetchData: projects mode (WL-09, R-04)", () => {
     const double = projectsHost();
     const result = await fetchData(double.host);
     const project = result.projects[0];
-    expect(project.coordinator).toMatchObject({ id: "b0c2ca4195fb4174a83cf2294449c7b1", isCoordinator: true });
+    const coordId = `${projectsFixture.projects[0].id}-${loadFixture("project-conversations.json").coordinator.conversation_id}`;
+    expect(project.coordinator).toMatchObject({ id: coordId, isCoordinator: true });
     expect(project.members.map((m) => m.id)).not.toContain(project.coordinator.id);
   });
 
