@@ -29,7 +29,18 @@ Dev deps only: vitest + jsdom (`npm test`).
 - `test/harness.html` tinted-rows block must wait for first render (poll for `.as-card`)
   before mutating rows; rows are `div`s inside `.as-card-body`, not table rows.
 
+## Visual-review learnings (2026-12-06)
+- Headless chromium has NO emoji font (8 system fonts, 0 emoji) — emoji render monochrome
+  (0 saturated px). Emoji presence must be verified via DOM textContent, not pixels.
+- Focus screenshots: call `focus()` only AFTER first render (harness `window.__ready`);
+  focusing before render lands the ring on BODY (coder's 10–13 were defective; re-shot).
+- Base fixture has no needs/stalled conversations; inject via route interception of
+  `**/test/fixtures/project-conversations.json` (see .agents/visual-review.md capture gaps).
+- Serve repo root on a port (e.g. `python3 -m http.server 8077`) for the harness.
+
 ## Pipeline state
-`.agents/pipeline.md` is the ledger. Coder stage done 2026-12-06 (all WL-01…WL-17,
-issues #5–#29 + epics #1–#4 closed, board synced). Next stages: qa, visual-review,
-security, devops, documentation, hindsight, reporter.
+`.agents/pipeline.md` is the ledger. Coder done; QA 99/99 green; security clean;
+visual-review done 2026-12-06 with REWORK verdict (2 Blocking: VB-1 summary chips
+missing emoji dot, VB-2 non-needs/stalled chips tinted — both in renderChips
+extension.js:650-668). Next: coder fix pass, then re-verify C1/C2, devops,
+documentation, hindsight, reporter.

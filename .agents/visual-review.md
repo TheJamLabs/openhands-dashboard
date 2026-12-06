@@ -1,0 +1,81 @@
+# Visual review — agent-status (kickoff-project pipeline)
+
+Stage: visual-reviewer. Date: 2026-12-06.
+Inputs: `.agents/design.md` (§6, ten screenshot-checkable acceptance criteria C1–C10),
+`DESIGN.md` (standing standard), `.agents/screenshots/` (15 coder captures 01–15 plus
+re-captures 02b and fixed 10–13 from this stage), `.agents/qa.md`, `.agents/implementation.md`.
+
+**Verdict: REWORK — 2 Blocking findings (VB-1, VB-2), both localised to `renderChips`
+(extension.js:650–668). 6 risk-accepted items. No production code modified by this stage.**
+
+## Method
+
+Evidence-based, two tracks:
+
+1. **Pixel measurement** — Python + PIL/numpy over the PNGs in `.agents/screenshots/`
+   (viewport 1280×900 desktop, 390×844 phone): surface/tint/border/gold colour sampling,
+   chip segment detection, row-separator pitch, text-band profiling, focus-ring pixel counts,
+   greyscale luminance, saturation analysis for emoji detection.
+2. **DOM/computed-style audit** — `playwright-core` + system chromium (`--no-sandbox
+   --disable-dev-shm-usage`) against the fixture-driven harness double at
+   `http://localhost:8077/test/harness.html`, with route interception to inject
+   needs/stalled conversations the base fixture lacks. Verified element structure,
+   textContent (emoji presence), `href`, computed `font-family`/`font-size`/`outline`.
+
+Re-captures produced this stage (committed): `02b-tinted-rows-real.png` (needs/stalled rows
+injected — base fixture has none), and fixed `10-focus-refresh.png`, `11-focus-select.png`,
+`12-focus-card-toggle.png`, `13-focus-row-link.png` (the coder's originals focused before
+first render, landing the ring on BODY; see RA-V5).
+
+## Acceptance-criteria verification (§6 of design.md)
+
+| # | Criterion | Result | Evidence |
+|---|---|---|---|
+| C1 | Glance test: needs/stalled chips are the **only** tinted elements; bold counts | **FAIL (VB-2)** | 02/02b: Working/Idle/Resolved chips carry 14% tints — fills (51,64,54), (44,55,71), (51,56,68) vs surface (33,37,47). Bold counts OK (`.as-emphasized{font-weight:700}`, applied at extension.js:838). |
+| C2 | Every bucket chip shows emoji dot + label + count; greyscale-distinguishable | **FAIL (VB-1)** | DOM audit: summary chips textContent `"0Needs you"` — **no emoji**; row bucket chips (`"🔵Idle"`) and card count chips (`"🟢1"`) do carry emoji. Pixel: only saturated px in summary region are chip borders (1px lines at y119/y154), no glyph clusters. Greyscale clause: labels differ and bucket luminances differ (needs 131.7 vs stalled 164.1, Δ32/255) → readable by label (RA-V1). |
+| C3 | Tinted rows: needs/stalled tinted, others not; subtle, contrast preserved | PASS | 02b: tint bands needs y365–422, stalled y285–363; working/idle/resolved rows transparent; 14% mix keeps text colours unchanged. |
+| C4 | Token fidelity: card ≈#21252F, app paints no page bg, cool-grey borders, gold only Refresh, no gradients/shadows | PASS | Card fill sampled (33,37,47)=#21252F exact; `.agent-status-root` sets no background; borders #4B5468/#383F50 (cool); 02b gold bbox confined to header Refresh (y24–59, x931–1050, fill (201,185,116)=#C9B974 exact, 3806/4320 px); `grep -c 'box-shadow\|gradient' extension.js` → 0. |
+| C5 | Density: 16px card padding, 8px chip radius, 12px card radius, 4px rhythm, uniform row heights | PASS | Card border x127 → text x≈144 (16px padding); radii per CSS (`.as-chip` 8px, `.as-card` 12px); row pitch 40px uniform (02b separators y284/324/364); ask rows 59px by design (§4.8 item 5, RA-V4). No card left-accent border exists — §4.4 specifies 1px all-round, none required. |
+| C6 | Phone ≈390px: no h-scroll, chips wrap, controls stack, row info wraps, tap targets ≥36px | PASS (RA-V3) | 14: rightmost content x373 < 390; summary chips wrap to 2 rows (y178–195, y223–239); controls y118–153 below title; row secondary line below title (bands y306–317 / y339–349); Refresh/select 36px, card toggle ~103px, rows ≥40px. Deviation: select 91px, not full-width (§4.9 detail). |
+| C7 | Focus ring on every interactive element | PASS | Re-shot 10–13: ring-ish px around Refresh 611, select 428, card toggle 1118, row link 2370; unfocused baseline 0. Computed outline `2px solid color(srgb 1 1 1 / 0.6)`, offset 2px — matches §4.9. |
+| C8 | Nine states covered; loading = skeletons never zero counts; stale keeps data; error Retry single accent | PASS (RA-V2) | 01–09 cover all nine §5 states. 01: skeleton chips y119–154 + skeleton cards, 0 bright text px. 06: 432,999 card-bg px beneath stale banner (danger-40% border, 1,597 reddish px). 05: gold confined to panel Retry within the panel; header Refresh also gold (persistent §4.1 control). 09: Refresh disabled, gold px 0 (opacity 0.6). |
+| C9 | Row titles are anchors, href `/conversations/{id}`, underline on hover/focus | PASS | DOM: `<a class="as-row-title" href="/conversations/fbe4bf01…">`; CSS `.as-row-title:hover { text-decoration: underline }` (extension.js:176). |
+| C10 | Verbatim execution status in monospace next to bucket chip | PASS | DOM: `"waiting_for_confirmation"`, `"finished"`, `"running"` verbatim; computed `ui-monospace, "SF Mono", Menlo, Consolas` 12px. |
+
+## Findings
+
+| # | Screen | Finding | Evidence | Class |
+|---|---|---|---|---|
+| VB-1 | 02, 02b (all ready states) | **Summary chips omit the emoji dot.** §4.2: "each chip = emoji dot + bold label + count"; §4.1 colour-blind safety: "every chip and row carries the emoji dot **and** the text label". `renderChips` (extension.js:663–664) appends only count + label; DOM textContent `"0Needs you"`, `"0Stalled"`, `"12Working"`… — no emoji codepoints. Order also deviates (count-then-label vs spec dot-label-count). Row/card chips are unaffected. Fix: prepend `BUCKET_META[bucket].emoji` span in `renderChips`. | DOM audit (dom-emoji.mjs): `sumEmoji: [false×5]` vs `rowEmoji/cardEmoji: true`; saturation analysis on 02b summary region shows border lines only. | **Blocking** |
+| VB-2 | 02, 02b, 15 | **Working/Idle/Resolved summary chips carry tint fills.** C1: "Needs-you and Stalled chips are the only elements with tint fills"; §4.1 table chip treatment: Working/Idle = "normal chip", Resolved = "muted chip" (tint column "none"); §4.2 grants the 14% tint only to emphasized needs/stalled "when count > 0". Cause: extension.js:658 `if (count > 0) chip.classList.add("as-tinted")` applies to every bucket. Pixel: 02 chip fills (51,64,54)/(44,55,71)/(51,56,68) vs surface (33,37,47). Dilutes the glance signal C1 exists to protect. Fix: scope the tint class to `needs_you`/`stalled`. | 02 + 02b + 15 chip-fill sampling; code line 658. | **Blocking** |
+| RA-V1 | 02b greyscale | Needs vs stalled chips in greyscale: bucket luminances Δ32/255 (131.7 vs 164.1) — modest; chips remain distinguishable by label text ("Needs you" vs "Stalled"), satisfying C2's readability clause. On the user's real machine colour emoji would render and add hue+shape signal. | luminance computation on #E76A5E/#F0955A. | risk-accepted |
+| RA-V2 | 05 | Error state shows gold on both the panel Retry and the header Refresh. C8's "single accent" read as scoped to the error panel (within it, gold = Retry only); the header Refresh is the persistent §4.1 primary control present in every state. | 05 gold y-histogram: y20–59 (header) + y240–299 (Retry). | risk-accepted |
+| RA-V3 | 14 | Phone poll select is 91px wide, not full-width (§4.9 "full-width select"). All C6 checkable clauses pass; `.as-poll-select` has no width rule and no phone-specific override. Polish-level design-fidelity deviation. | 14 select x-extent 145–236; CSS audit. | risk-accepted |
+| RA-V4 | 02b | Needs-you rows with ask text are 59px vs 40px base row. §4.8 item 5 explicitly specs the ask as a second full-width line (`flex-basis:100%`), so added height is intended; C5 "row heights uniform" read as uniform base height. | 02b separator deltas 40/40/59; CSS line 180. | risk-accepted |
+| RA-V5 | 10–13 | Coder's original focus captures were defective (focus applied before first render → ring on BODY, not the control). Re-captured this stage with a corrected script; new captures show rings on all four controls. Superseded files committed. | ring px 611/428/1118/2370 vs baseline 0. | risk-accepted (capture defect, fixed) |
+| RA-V6 | 02b | Earlier pass sampled Refresh fill as (218,212,177) vs token #C9B974 — re-sampled at button corners: exact (201,185,116), 3806/4320 px exact match; the stray sample landed on anti-aliased text edge. No finding. | corner sampling. | risk-accepted (resolved, no defect) |
+
+## Capture gaps
+
+1. **No colour emoji font in the capture environment.** Headless chromium has 8 system
+   fonts, 0 emoji (`fc-list`); a 🔴 probe renders monochrome (0 saturated px, 4 unique
+   colours). Consequently the emoji dots on **row bucket chips and card count chips** are
+   present in the DOM (verified via textContent) but not visually verifiable in any of the
+   15 screenshots. The VB-1 summary-chip omission is unaffected by this gap — the emoji are
+   absent from the DOM entirely.
+2. **Base fixture lacks needs/stalled conversations** (`test/fixtures/project-conversations.json`:
+   1 running, 2 finished), so 02 could not show tinted needs/stalled chips/rows. Re-captured
+   `02b-tinted-rows-real.png` with route interception injecting a `waiting_for_confirmation`
+   row; committed as a supplementary capture. C3 verified against it.
+
+## Verdict
+
+**REWORK.** 2 Blocking findings, both in `renderChips` (extension.js:650–668) and both
+small, localised fixes:
+
+1. **VB-1** — prepend the bucket emoji dot to summary chips (§4.2 / C2).
+2. **VB-2** — restrict the `as-tinted` class to needs/stalled chips (§4.1 table / C1).
+
+Everything else — tokens, tinted rows, density, phone layout, focus rings, state coverage,
+deep links, raw status — passes pixel- and DOM-verified. After the fix pass, re-shoot the
+summary bar (one capture suffices) and re-verify C1/C2; no other re-capture is needed.
