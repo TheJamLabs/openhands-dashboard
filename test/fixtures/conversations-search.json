@@ -1,0 +1,155 @@
+{
+ "items": [
+  {
+   "id": "56f1673b-95a4-4fec-bb76-f08e696ba318",
+   "workspace": {
+    "working_dir": "/home/openhands/.openhands/agent-canvas/workspaces/2b95dc8e4ac448a2aabef9b8b43caf0d",
+    "kind": "LocalWorkspace"
+   },
+   "persistence_dir": "/home/openhands/.openhands/agent-canvas/conversations/56f1673b95a44fecbb76f08e696ba318",
+   "max_iterations": 500,
+   "max_budget_per_run": null,
+   "stuck_detection": true,
+   "execution_status": "running",
+   "confirmation_policy": {
+    "kind": "NeverConfirm"
+   },
+   "security_analyzer": {
+    "kind": "LLMSecurityAnalyzer"
+   },
+   "blocked_actions": {},
+   "blocked_messages": {},
+   "last_user_message_id": "2a609a83-a5c4-4206-ade5-9e566a3db91c",
+   "leaf_event_id": "0f9cd142-ebc9-4e78-90ab-ed6940e14699",
+   "secret_registry": {
+    "secret_sources": {}
+   },
+   "agent_state": {},
+   "hook_config": null,
+   "title": "Pipeline: research stage",
+   "created_at": "2026-12-06T20:06:01.512776Z",
+   "updated_at": "2026-12-06T20:07:12.174473Z",
+   "forked_from_conversation_id": null,
+   "forked_from_event_id": null,
+   "parent_conversation_id": "be620a40-7b2c-4bd4-a653-bce45c86a4bf",
+   "sub_conversation_ids": [],
+   "tags": {
+    "project": "3f90d735f4e542cfa85625a467c68a9d"
+   },
+   "current_model_id": null,
+   "current_effort": null,
+   "supports_runtime_model_switch": false,
+   "launched_agent_profile": {
+    "agent_profile_id": "58a78f06-9113-4951-88c9-615a8a785dec",
+    "revision": 0,
+    "secret_refs": null,
+    "integration_refs": null,
+    "llm_profile_ref": null
+   },
+   "tool_module_qualnames": {
+    "terminal": "openhands.tools.terminal.definition",
+    "file_editor": "openhands.tools.file_editor.definition",
+    "task_tracker": "openhands.tools.task_tracker.definition",
+    "list_workers": "openhands.tools.project.definition",
+    "message_worker": "openhands.tools.project.definition",
+    "read_worker": "openhands.tools.project.definition",
+    "start_child_conversation": "openhands.tools.child_conversation.definition",
+    "write_artifact": "openhands.tools.project.definition",
+    "read_artifact": "openhands.tools.project.definition",
+    "list_artifacts": "openhands.tools.project.definition",
+    "read_project_memory": "openhands.tools.project.definition",
+    "update_project_memory": "openhands.tools.project.definition",
+    "ask_user": "openhands.tools.ask_user.definition",
+    "react": "openhands.tools.reaction.definition",
+    "unreact": "openhands.tools.reaction.definition",
+    "find_conversations": "openhands.tools.conversation_mentions.definition",
+    "read_conversation": "openhands.tools.conversation_mentions.definition",
+    "edit_message": "openhands.tools.message_edit.definition",
+    "browser_tool_set": "openhands.tools.browser_use.definition",
+    "resolve_conversation": "openhands.tools.project.definition"
+   },
+   "runtime_info": {
+    "runtime_status": "available",
+    "can_resume": true,
+    "runtime_error": null
+   }
+  },
+  {
+   "id": "be620a40-7b2c-4bd4-a653-bce45c86a4bf",
+   "workspace": {
+    "working_dir": "/home/openhands/.openhands/agent-canvas/workspaces/2b95dc8e4ac448a2aabef9b8b43caf0d",
+    "kind": "LocalWorkspace"
+   },
+   "persistence_dir": "/home/openhands/.openhands/agent-canvas/conversations/be620a407b2c4bd4a653bce45c86a4bf",
+   "max_iterations": 500,
+   "max_budget_per_run": null,
+   "stuck_detection": true,
+   "execution_status": "finished",
+   "confirmation_policy": {
+    "kind": "NeverConfirm"
+   },
+   "security_analyzer": {
+    "kind": "LLMSecurityAnalyzer"
+   },
+   "blocked_actions": {},
+   "blocked_messages": {},
+   "last_user_message_id": "18a11720-1b4b-4868-8721-56d72364aee6",
+   "leaf_event_id": "4d9707d1-6b19-454a-a2c4-3c56af400660",
+   "secret_registry": {
+    "secret_sources": {}
+   },
+   "agent_state": {},
+   "hook_config": null,
+   "title": "OpenHands",
+   "created_at": "2026-12-06T20:02:22.196471Z",
+   "updated_at": "2026-12-06T20:06:15.667661Z",
+   "forked_from_conversation_id": null,
+   "forked_from_event_id": null,
+   "parent_conversation_id": null,
+   "sub_conversation_ids": [
+    "56f1673b-95a4-4fec-bb76-f08e696ba318"
+   ],
+   "tags": {
+    "project": "3f90d735f4e542cfa85625a467c68a9d",
+    "turn": "finished"
+   },
+   "current_model_id": null,
+   "current_effort": null,
+   "supports_runtime_model_switch": false,
+   "launched_agent_profile": {
+    "agent_profile_id": "232dd0a1-1d01-4580-96db-717817deb18c",
+    "revision": 0,
+    "secret_refs": null,
+    "integration_refs": null,
+    "llm_profile_ref": null
+   },
+   "tool_module_qualnames": {
+    "terminal": "openhands.tools.terminal.definition",
+    "file_editor": "openhands.tools.file_editor.definition",
+    "task_tracker": "openhands.tools.task_tracker.definition",
+    "list_workers": "openhands.tools.project.definition",
+    "message_worker": "openhands.tools.project.definition",
+    "read_worker": "openhands.tools.project.definition",
+    "start_child_conversation": "openhands.tools.child_conversation.definition",
+    "write_artifact": "openhands.tools.project.definition",
+    "read_artifact": "openhands.tools.project.definition",
+    "list_artifacts": "openhands.tools.project.definition",
+    "read_project_memory": "openhands.tools.project.definition",
+    "update_project_memory": "openhands.tools.project.definition",
+    "ask_user": "openhands.tools.ask_user.definition",
+    "react": "openhands.tools.reaction.definition",
+    "unreact": "openhands.tools.reaction.definition",
+    "find_conversations": "openhands.tools.conversation_mentions.definition",
+    "read_conversation": "openhands.tools.conversation_mentions.definition",
+    "edit_message": "openhands.tools.message_edit.definition"
+   },
+   "runtime_info": {
+    "runtime_status": "available",
+    "can_resume": true,
+    "runtime_error": null
+   }
+  }
+ ],
+ "next_page_id": "c1bd953212f4423281ede9a27d1214e3",
+ "broken_items": []
+}
