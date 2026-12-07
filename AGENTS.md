@@ -44,3 +44,20 @@ visual/devops/documentation/hindsight/reporter). Post-delivery feedback round v0
 coder (#32 last-activity + #33 repo badge & agent progress bar, 101→119 tests),
 QA 120 green, security PASS, visual PASS (RA-7R..RA-9R), docs updated for the three
 new card elements (RA-Q18 closed). Suite is now 120 tests; version 0.2.0.
+
+## Post-delivery round 5 (2026-12-07, #36 workflow auto-kickoff, v0.5.0)
+
+- Suite is now 188 tests / 9 files (added test/workflow.test.js, 23 tests). Version 0.5.0.
+- Workflow storage key: `agent-status::v1::<backendId>::workflow::<projectId>`, blob
+  `{stages:[{id,title,prompt}], current, autoKickoff, currentConversationId}`.
+- Kickoff endpoint: `POST /api/conversations` (minimal StartConversationRequest:
+  workspace + agent_profile_id + initial_message{run:true}). Membership NOT settable
+  at creation — new conversations land in Unassigned; documented as a limitation.
+- Bug class to remember: lazy-cached state (`workflows` Map) must not gate sweeps that
+  run before any render has populated the cache — `workflowSweep` originally returned
+  early on `workflows.size === 0`, so auto-kickoff never fired on first mount.
+- Harness states added: `workflow-editor`, `workflow-active` (seed localStorage before
+  mount; POST /api/conversations + /api/agent-profiles routes added to the harness).
+- Screenshots 25-workflow-editor.png / 26-workflow-active.png.
+- ProjectV2 board: `gh project item-list 8` defaults to 30 items — pass `--limit 100`
+  to see all; Status field id PVTSSF_lAHOABMxus4Bu3Uzzhs5xNU, Done option 98236657.
