@@ -691,6 +691,41 @@ describe("#32/#33: card last-active, repo badge, agent progress", () => {
     expect(root.querySelector(".as-card .as-card-repo")).toBeNull();
   });
 
+  it("repo badge does not leak across cards: one repo-bearing project, others clean", async () => {
+    // Regression guard for the render-time derivation leak fixed in the
+    // v0.2.0 round: the repo must come from the project's OWN rows only.
+    const two = {
+      projects: [
+        { ...projectsFixture.projects[0], id: "p-leak-a", name: "Leak A" },
+        { ...projectsFixture.projects[1], id: "p-leak-b", name: "Leak B" },
+      ],
+    };
+    const { root } = await mountBoard({
+      projects: two,
+      extraRoutes: [
+        routes.json("/api/projects/p-leak-a/conversations", {
+          project_id: "p-leak-a",
+          coordinator: null,
+          conversations: [mk("l1", "idle", { pull_requests: [{ owner: "acme", repo: "widgets", number: 1 }] })],
+        }),
+        routes.json("/api/projects/p-leak-b/conversations", {
+          project_id: "p-leak-b",
+          coordinator: null,
+          conversations: [mk("l2", "idle", { pull_requests: [] })],
+        }),
+      ],
+    });
+    const cards = [...root.querySelectorAll(".as-card")];
+    expect(cards).toHaveLength(2);
+    const badges = cards.map((card) => card.querySelector(".as-card-repo"));
+    const withBadge = badges.filter(Boolean);
+    expect(withBadge).toHaveLength(1); // exactly one card shows a badge
+    expect(withBadge[0].textContent).toContain("acme/widgets");
+    // The badge-bearing card is the one whose rows carry the PR.
+    const badgeCardIndex = cards.findIndex((card) => card.querySelector(".as-card-repo"));
+    expect(cards[badgeCardIndex].querySelector(".as-card-name").textContent).toBe("Leak A");
+  });
+
   it("renders an agent progress bar with the settled share", async () => {
     const { root } = await mountBoard({
       projects: { projects: [{ ...projectsFixture.projects[0], id: "p-pg", name: "PG project" }] },
