@@ -477,3 +477,151 @@ hygiene intact; 145 tests green; audit and validator clean.
   that chip focus rings still render (they changed tag from `span`).
 - The filter indicator shows user-typed search text in curly quotes —
   verify it doesn't overflow the bar with long input (layout, not security).
+---
+
+# Focused pass — v0.4.0 (#35 Resume/Auto-recover) + v0.5.0 (#36 multi-stage workflows)
+
+Stage: security (recovery round). Date: 2026-12-06. Commits audited:
+`6855ff6` (#35) and `19aff7a` (#36) on `main` (HEAD `773bf06`).
+Pass type: **FOCUSED** — first audit of the app's **mutation surface**
+(write/POST verbs); prior rounds were GET-only.
+
+**Verdict: PASS — 0 Blocking findings, 3 new risk-accepted (RA-S10…RA-S12).**
+
+## New attack surface and how it was checked
+
+The app's first write paths. Both go exclusively through the host helper
+`host.agentServer.request` (root-relative paths; the host resolves origin
+and auth — the app never touches `window.location`, credentials, or fetch
+directly; grep for `fetch(|XMLHttpRequest|WebSocket|EventSource` returns
+nothing, and the only `https://` literal remains the v0.2.0 repo-badge href).
+
+### 1. Resume/restart (#35) — `POST /api/conversations/{id}/run`
+
+- **Request shape**: `requestResume` (extension.js ~567) sends an **empty
+  body `{}`** to a root-relative path with `encodeURIComponent(conversationId)`
+  — no user-controlled string reaches the URL beyond the encoded id; no
+  headers, no query params.
+- **State-machine guard**: the Resume button is rendered **only** for rows
+  with `executionStatus === "stopped"` (~1538), and `resumeConversation`
+  re-checks the same condition (~1087) — a stopped-only invariant enforced
+  at both the UI and the action layer. Errored conversations are refused
+  server-side anyway (documented caveat in code comments, agent-server
+  1.66.0 `conversation_router`).
+- **Runaway protection**: per-conversation in-flight dedup (`resumeInFlight`),
+  1,500 ms failure cooldown per conversation, and on the auto path a hard
+  cap of `RESUME_MAX_PER_TICK = 5` restarts per tick. Auto-recover is
+  **opt-in, default off**, persisted as strict `"1"`/`"0"`; failures are
+  silent and retried on the next tick (no retry storm: cooldown + cap bound
+  the rate to ≤5 POSTs per refresh, and refreshes are ≥5 s apart by the
+  poll choice).
+- **Lifecycle**: `disposed` + generation checks before any post-response
+  state mutation or render; no module-level mutable state (all sets/maps
+  are per-controller-mount).
+
+### 2. Multi-stage workflows (#36) — `POST /api/conversations` (kickoff)
+
+- **Request shape**: `buildKickoffBody` (~668) sends a minimal
+  StartConversationRequest: `workspace` is a **static constant**
+  (`{kind: "LocalWorkspace", working_dir: "workspace/conversations"}` — not
+  user input), `initial_message` carries the stage prompt text, and
+  `agent_profile_id` is resolved from `GET /api/agent-profiles` →
+  `active_agent_profile_id` (type-guarded `isPlainObject` + `typeof ===
+  "string"`). **No secret ever passes through this app** — the profile
+  carries the server-side LLM key; the app only references its id.
+- **No project tag** (server caveat, documented at ~588): kickoff
+  conversations land in Unassigned, not on the project card. Data-flow
+  note, not a vulnerability (RA-S12).
+- **Runaway protection**: one in-flight POST per project
+  (`kickoffInFlight`), 5,000 ms per-project failure back-off
+  (`kickoffCooldown`), `KICKOFF_MAX_PER_TICK = 2` kickoffs per refresh
+  sweep (`kickoffTick`, reset each sweep), and auto-kickoff is **off by
+  default per project**. Exactly-once per transition: the stage index only
+  advances once, and the created conversation id is recorded as
+  `currentConversationId` so a stage is never re-kicked-off; the post-
+  response write is re-validated (`fresh.stages[workflow.current] ===
+  stage`) and generation-guarded against late responses after remount.
+- **Persisted workflow blobs**: `parseWorkflow` (~620) is tolerant but
+  strict where it matters — `JSON.parse` in try/catch, `isStage` validates
+  every element (id/title/prompt must be non-empty strings), partial junk
+  rejects the whole blob, `current` is bounds-checked to an integer in
+  `[0, stages.length]` (else 0), `autoKickoff` requires strict `=== true`,
+  `currentConversationId` normalized to string-or-null. Keys are
+  namespaced per backend (`agent-status::v1::{backendId}::workflow::…`),
+  consistent with RA-S6. No secrets stored (stages are user-authored
+  prompts).
+- **Error surfacing**: `error.body.detail` / `error.message` from a failed
+  kickoff is stored in `kickoffErrors` and rendered via `el("p", …)` →
+  `textContent` (~1766) — same inert-sink treatment as RA-S4. No HTML
+  sink.
+- **Stage text sinks**: `stage.title` / `stage.prompt` flow only into
+  `textContent` (`.as-wf-stage-name`), textarea `.value`, `JSON.stringify`
+  into localStorage, and the kickoff prompt text — never into HTML or
+  URLs.
+
+### 3. Regression checks (whole-app)
+
+- Grep for HTML/injection sinks (`innerHTML`, `outerHTML`,
+  `insertAdjacentHTML`, `document.write`, `eval`, `new Function`): **zero
+  hits** in extension.js. All DOM construction is `el()` + `textContent`
+  + `.append`.
+- `host.apiVersion === "1"` check unchanged; disposer chain unchanged;
+  no module-level mutable state across mounts.
+- Suite: **188 tests across 8 files, all green** (new `test/resume.test.js`,
+  `test/workflow.test.js`). `npm audit`: **0 vulnerabilities**. Canvas App
+  validation: **passed**.
+- README + `docs/user-guide.md` document the write paths: the trust step
+  (~line 46) now explicitly says the app's write path (Resume / Auto-recover)
+  "acts on your own conversations at your explicit request"; the user guide
+  documents auto-kickoff as off by default per project. No unnecessary
+  permissions requested.
+
+## Findings
+
+### Blocking
+
+None.
+
+### Risk-accepted (new this pass)
+
+| ID | Finding | Evidence | Disposition |
+|----|---------|----------|-------------|
+| RA-S10 | Auto-recover and auto-kickoff are **server-side mutations on the user's own conversations/agents**, triggered automatically after refresh while toggles are on | `autoRecoverSweep` (~1114), `workflowSweep` (~1241), toggles default off (`readAutoRecover` strict `"1"`, `autoKickoff === true`) | Inherent to the approved #35/#36 features. Bounded (≤5 resumes + ≤2 kickoffs per tick, cooldowns, in-flight dedup), opt-in, default off, documented in README/user guide. The acted-upon conversations belong to the same user on the same server. Accepted |
+| RA-S11 | Kickoff prompt text (user-authored stage prompt + project/stage names) is sent verbatim as a new conversation's initial message; a hostile stage prompt could instruct the new agent to do arbitrary things | `buildKickoffBody` (~668) | The prompt is written by the same user who enables the feature, and the target agent runs under the user's own server authority — this is the feature, not a bypass. No client-side prompt length cap (a multi-MB prompt would simply be rejected by the server); accepted as minor |
+| RA-S12 | The auto-recover sweep iterates `allRowsOf(snapshot)`, which **includes coordinator conversations**; the test "never coordinator/running" (`test/resume.test.js:241`) passes only because the fixture coordinator is `finished`, not because coordinators are excluded by role. A *stopped* coordinator would be auto-restarted (and shows a Resume button) | `allRowsOf` (~914), `autoRecoverSweep` (~1114), fixture `project-conversations.json` coordinator `execution_status: "finished"` | Low impact: restarting a stopped coordinator is the same class of action as restarting a stopped member, on the user's own server, under the same opt-in toggle and bounds; the server authorizes it. But the test name overstates the guarantee (status-based, not role-based). Accepted; **flagged for QA** — if role-exclusion is desired, it is a product decision, not a security fix |
+
+### Design-level
+
+None new. RA-S2 (host API 1 same-realm trust model) stands and now carries
+more weight: the trusted app code can create and restart conversations.
+This is platform-inherent (an app with the session's ambient authority can
+always do what the user can), and the README trust step explicitly discloses
+the write path. No app-side fix possible; carried forward for Architect
+awareness as before.
+
+## Verdict (v0.4.0 + v0.5.0)
+
+**PASS.** 0 Blocking. The mutation surface is narrow and well-bounded:
+exactly two POST endpoints, both root-relative through the host helper,
+both with encoded ids or static bodies, both gated by state-machine
+preconditions (stopped-only / stage-transition), both with in-flight
+dedup, cooldowns, per-tick caps, and default-off opt-in toggles. No
+secrets traverse the app (agent profiles reference server-side keys by
+id only). All new text sinks are inert (`textContent`/`.value`/localStorage).
+Lifecycle hygiene (disposed + generation guards) extends to every new
+async path. 188 tests green; audit and validator clean.
+
+### Notes for QA / visual-review stages
+
+- Suite is now **188 tests across 8 files** (new `test/resume.test.js`,
+  `test/workflow.test.js`).
+- RA-S12: the "never coordinator" resume test is status-based, not
+  role-based — a stopped coordinator *would* be resumed. If QA wants a
+  role-exclusion test, that is a product decision first (see RA-S12).
+- Kickoff conversations intentionally land in **Unassigned** (server
+  refuses client-created project members — 422), so the workflow card's
+  "Stage conversation not on this board" note is expected behavior, not a
+  bug.
+- The auto-recover toggle tooltip says "max 5 per refresh"; the
+  auto-kickoff cap is 2 per sweep — verify the UI copy matches if visual
+  review touches those labels.
