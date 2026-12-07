@@ -618,6 +618,13 @@ async path. 188 tests green; audit and validator clean.
 - RA-S12: the "never coordinator" resume test is status-based, not
   role-based — a stopped coordinator *would* be resumed. If QA wants a
   role-exclusion test, that is a product decision first (see RA-S12).
+  **Confirmed empirically** (2026-12-06): QA's in-progress gap test
+  "a stopped coordinator is never restarted (auto-recover)" FAILS
+  against `773bf06` code — the sweep does POST `/run` on the stopped
+  coordinator. Either the test expectation must change to match the
+  code (status-based), or role-exclusion must be decided as product and
+  implemented by the coder. Not a security Blocking either way: the
+  action stays within the user's own server and opt-in toggle.
 - Kickoff conversations intentionally land in **Unassigned** (server
   refuses client-created project members — 422), so the workflow card's
   "Stage conversation not on this board" note is expected behavior, not a
