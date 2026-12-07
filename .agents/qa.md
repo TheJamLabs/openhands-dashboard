@@ -157,3 +157,112 @@ Scope: review of the two new features' code paths, verification of the 18 new te
 - **visual-review**: new elements are `.as-card-last-active` (span in toggle), `.as-card-repo` (anchor pill in toggle), `.as-card-progress` + `.as-card-progress-fill` (div between toggle and body). Screenshots `.agents/screenshots/17-last-active-repo-progress.png` and `18-card-closeup.png` show the badge on the first project only (harness injects PRs for project 0). Check: badge focus ring inside the toggle button (RA-Q19), phone wrap at 390px, progress fill color legibility on dark theme.
 - **security**: new external surface is one `https://github.com/<owner>/<repo>/issues` link per card, owner/repo `encodeURIComponent`-escaped, `rel="noopener noreferrer"`, `target="_blank"`. No new fetches, no mutation verbs, still textContent rendering for all server-derived strings. Repo name is server-derived but only lands in an href path segment (encoded) and textContent — no injection.
 - **documentation**: fold the three new card elements into `docs/user-guide.md` card anatomy (RA-Q18).
+
+---
+
+# QA Report — v0.3.0 post-delivery feature round (#34 filter bar)
+
+Date: 2026-12-07 · Commit under review: `8fba450` (v0.3.0) · QA tests commit: `b545064`
+
+## Verdict
+
+**PASS — 0 Blocking.** The filter bar (status-bucket filter, title search, card
+sort), filter indicator / Clear, auto-expand, and per-backend persistence all
+behave per spec across projects mode, fallback mode, error projects, and the
+Unassigned pseudo-project. 151/151 tests green (145 coder + 6 QA gap tests);
+static validator passes.
+
+## 1. Runs
+
+| Check | Result |
+|---|---|
+| `npm test` (full suite) | **151 passed (151)**, 7 files, ~4.1s |
+| `validate-extension.mjs .` | Canvas App validation passed |
+| Pre-QA baseline at `8fba450` | 145 passed (145) |
+
+## 2. Code-path review (extension.js, #34 additions)
+
+- `filterSortRows` / `filterSortProjects` are pure, exported via `__test`;
+  input arrays not mutated (test-verified). Severity-then-recency row sort
+  handles missing/invalid `updatedAt` (sorts last within severity).
+- Bucket + query combine with AND; query is trimmed, lowercased substring —
+  regex metacharacters in the query are inert (no `RegExp` construction).
+- `filterSortProjects`: error projects always stay visible; row-less projects
+  survive only when no filter is active; name-match keeps a project even with
+  zero row matches; Unassigned pseudo-project sorts last in every rule.
+- Single source of truth: chip clicks and the status `<select>` both write
+  `filterBucket` then `render()`, which re-syncs `dom.statusSelect.value` —
+  no divergence path found.
+- "Other" option is added/removed dynamically from the select as the Other
+  bucket crosses zero; if the active filter is `other` and the bucket
+  vanishes, it resets to `all` and persists (guard at render, test-verified).
+- Late async response: `refresh()` guards with `isCurrent(gen)`; a filter
+  change during an in-flight fetch does not clobber filter state (test with
+  40ms-delayed routes verifies select value, indicator, and rendered rows).
+- Summary chips stay truthful: `renderChips` counts over `allRowsOf(snapshot)`
+  (all rows), while cards render `matchedRows` — counts never reflect the
+  filter (code + test verified).
+- Persistence: `agent-status::v1::<backendId>::{filter,search,sort}` keys,
+  restore whitelist-validated (`FILTER_VALUES`, `CARD_SORT_CHOICES`) inside
+  try/catch; junk values fall back to defaults without crashing (test).
+- A11y: chips are `<button type="button">` with `aria-pressed` toggle state
+  and `aria-label` carrying bucket + live count; both selects and the search
+  input carry `aria-label`; global `:focus-visible` outline covers the new
+  controls; tap targets ≥36px (`.as-filter-select`, `.as-search-input`,
+  `.as-chip`, `.as-filter-clear` all `min-height: 36px`).
+
+## 3. QA gap tests added (commit `b545064`, test-only)
+
+Six tests in `test/filter-sort.test.js` ("#34 QA gaps" describe):
+
+1. Junk localStorage values (invalid bucket, invalid sort, whitespace search)
+   fall back to defaults without crashing; whitespace-only search does not
+   activate filtering.
+2. Whitespace-only search does not activate filtering (input event).
+3. Summary chips toggle the bucket filter, set `aria-pressed`, sync the status
+   select, and toggle back to `all` on second click.
+4. Other option absent at zero, present when non-zero, and a vanished Other
+   bucket resets the filter to `all`.
+5. Late async response after a filter change does not clobber filter state
+   (delayed routes; select value, indicator, and row set all obey the filter).
+6. Fallback mode: filter works on the Unassigned card, empty-filter panel and
+   its Clear button behave, Unassigned card restored after clear.
+
+Suite 145 → **151 green**.
+
+## 4. Findings (v0.3.0)
+
+### Blocking
+**None.**
+
+### Risk-accepted (new)
+
+| ID | Finding | Disposition |
+|---|---|---|
+| RA-Q20 | Dead code: `renderUnassignedCard` (extension.js:1143) is defined but never called — the Unassigned card now flows through `renderCard` via the pseudo-project in `render()`. | Harmless; removal is a production-code change outside QA scope. Flag for the next coder touch. |
+| RA-Q21 | Search matches conversation titles and project names, but not project descriptions. | Matches the documented spec ("case-insensitive substring match on conversation titles" + name match); description search would be a scope increase. |
+| RA-Q22 | `stalled_first` card sort breaks ties by needs-you count, then last-active — a project with more stalled rows but older activity still ranks above one with fewer stalled rows but newer activity. | Deterministic and documented as "Stalled first"; tie-break order is an implementation choice, not a spec violation. |
+| RA-Q23 | Chip `aria-label` includes the live count ("Filter by Working (3)"), so screen-reader announcements change as counts change between refreshes. | Intentional: the count is the useful information; SR users hear updated totals on each render. No action. |
+
+### Carry-forward
+RA-Q1…RA-Q19 (v0.1.0/v0.2.0 passes) remain risk-accepted and unchanged; none
+were invalidated by #34. RA-Q19 (anchor-in-button) now also applies to the
+repo badge inside the card toggle, already covered.
+
+## 5. Notes for downstream stages
+
+- **visual-review**: new controls are `.as-filter-bar` (between summary and
+  cards), `.as-filter-select` ×2, `.as-search-input`, `.as-filter-indicator`
+  (+ `.as-filter-clear`), chip `aria-pressed` state (no new visual state class
+  — pressed chips rely on the existing tint/emphasis), auto-expanded cards
+  while filtering, and the `.as-empty-filter` panel. Screenshot
+  `.agents/screenshots/19-filtered-working.png` shows the filtered state.
+  Check: phone wrap at 390px (filter bar has 4 children + indicator),
+  indicator text truncation with a long search query, focus rings on the new
+  controls.
+- **security**: already passed at `75b4248` (RA-S9); the QA test commit
+  `b545064` adds test code only, no production surface change.
+- **documentation**: `docs/user-guide.md` "Filter and sort" section already
+  documents the feature accurately (verified against behaviour, including the
+  Other-at-zero rule, name-match retention, Unassigned-last, and persistence).
+  No doc changes required from this pass.
