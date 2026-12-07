@@ -33,3 +33,16 @@ Visual contract: `.agents/design.md` + `DESIGN.md`.
 - Screenshot: `.agents/screenshots/16-vb-fix-summary-chips.png` (ready-projects-expanded, 1440px, after fix).
 - Harness: `ready-projects-expanded` now waits for `.as-card` before clicking toggles (was clicking empty shell).
 - Commit `353c8d8` on main (pushed); issues #30/#31 closed; board items Done.
+
+## Post-delivery round (user feedback #32 / #33)
+
+| Item | Issue | Status | Files | Validation |
+|---|---|---|---|---|
+| Per-project last-activity indicator | #32 | done | extension.js (`lastActivityIso`, `formatRelative`, `.as-card-last-active` in renderCard + CSS), test/normalizers.test.js, test/ui.test.js | unit + UI tests green; verified in browser (Last active: 17h ago, title=ISO timestamp; "No activity" on junk timestamps) |
+| GitHub repo badge + agent progress bar | #33 | done | extension.js (`projectRepo`, `agentProgress`, `pullRequests` normalization, per-project `repo` in fetchProjectsMode, badge + progressbar in renderCard + CSS), test/normalizers.test.js, test/ui.test.js | unit + UI tests green; badge deep-links github.com/<owner>/<repo>/issues (target=_blank, noopener, click does not toggle card); progressbar ARIA valuenow = settled share; hidden per-card when no rows carry pull_requests |
+
+- Suite: 119 tests green (6 files; was 101). Validator: passed.
+- Harness: project-conversations route now injects `pull_requests` only for the first project so the badge visibly differs per card.
+- Fix during this round: repo badge was derived from all rows at render time, which leaked the base fixture's coordinator PR repo onto every harness card; now `repo` is computed per project in `fetchProjectsMode` (fallback: `projectRepo(rows)` at render).
+- Version bumped 0.1.0 → 0.2.0 (canvas-extension.json, package.json); README intro updated.
+- Screenshots: `.agents/screenshots/17-last-active-repo-progress.png` (full board), `18-card-closeup.png` (first card close-up).

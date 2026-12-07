@@ -159,3 +159,93 @@ describe("search response shapes", () => {
     expect(pickArray(edge.search_missing_keys, ["items", "conversations"])).toBe(null);
   });
 });
+describe("lastActivityIso (#32: project last-activity derivation)", () => {
+  const { lastActivityIso } = __test;
+
+  it("returns the most recent updatedAt across rows", () => {
+    const rows = [
+      { updatedAt: "2026-12-06T10:00:00Z" },
+      { updatedAt: "2026-12-06T12:30:00Z" },
+      { updatedAt: "2026-12-06T11:15:00Z" },
+    ];
+    expect(lastActivityIso(rows)).toBe("2026-12-06T12:30:00Z");
+  });
+
+  it("returns null for empty input", () => {
+    expect(lastActivityIso([])).toBeNull();
+  });
+
+  it("ignores missing, non-string, and junk timestamps", () => {
+    const rows = [
+      { updatedAt: null },
+      { updatedAt: "" },
+      { updatedAt: 12345 },
+      { updatedAt: "not-a-date" },
+      {},
+      null,
+    ];
+    expect(lastActivityIso(rows)).toBeNull();
+  });
+
+  it("picks the parseable timestamp when junk is mixed in", () => {
+    const rows = [
+      { updatedAt: "garbage" },
+      { updatedAt: "2026-12-06T09:00:00Z" },
+      { updatedAt: "also-bad" },
+    ];
+    expect(lastActivityIso(rows)).toBe("2026-12-06T09:00:00Z");
+  });
+
+  it("returns the single row's timestamp", () => {
+    expect(lastActivityIso([{ updatedAt: "2026-12-06T08:00:00Z" }])).toBe(
+      "2026-12-06T08:00:00Z",
+    );
+  });
+});
+
+describe("projectRepo (#33: GitHub repo derivation from pull_requests)", () => {
+  const { projectRepo } = __test;
+
+  it("returns owner/repo from the first well-formed pull request", () => {
+    const rows = [
+      { pullRequests: [] },
+      { pullRequests: [{ owner: "TheJamLabs", repo: "cool-app", number: 3 }] },
+      { pullRequests: [{ owner: "other", repo: "repo", number: 1 }] },
+    ];
+    expect(projectRepo(rows)).toEqual({ owner: "TheJamLabs", repo: "cool-app" });
+  });
+
+  it("returns null when no row has pull requests", () => {
+    expect(projectRepo([{ pullRequests: [] }, {}])).toBeNull();
+  });
+
+  it("skips junk entries and finds the valid one", () => {
+    const rows = [
+      { pullRequests: [null, "nope", { owner: "", repo: "x" }, { owner: "o", repo: "" }] },
+      { pullRequests: [{ owner: "acme", repo: "widgets" }] },
+    ];
+    expect(projectRepo(rows)).toEqual({ owner: "acme", repo: "widgets" });
+  });
+
+  it("returns null for empty input", () => {
+    expect(projectRepo([])).toBeNull();
+  });
+});
+
+describe("agentProgress (#33: settled-share indicator)", () => {
+  const { agentProgress } = __test;
+
+  it("computes resolved+idle share of the total", () => {
+    const counts = { needs_you: 1, stalled: 1, working: 1, idle: 1, resolved: 1, other: 0 };
+    expect(agentProgress(counts, 5)).toBeCloseTo(0.4); // 2 of 5
+  });
+
+  it("returns null for an empty project", () => {
+    expect(agentProgress({ resolved: 0, idle: 0 }, 0)).toBeNull();
+  });
+
+  it("handles all-settled and none-settled", () => {
+    expect(agentProgress({ resolved: 2, idle: 2 }, 4)).toBe(1);
+    expect(agentProgress({ working: 2, needs_you: 1 }, 3)).toBe(0);
+  });
+});

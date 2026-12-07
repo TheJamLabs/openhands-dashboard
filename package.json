@@ -1,6 +1,6 @@
 {
   "name": "agent-status",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Read-only Agent Canvas App showing agent conversation status buckets globally and per project.",

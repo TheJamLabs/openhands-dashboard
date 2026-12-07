@@ -5,7 +5,9 @@ need attention: a global summary bar with six bucket counts
 (**Needs you · Stalled · Working · Idle · Resolved · Other**) plus one card
 per project with an agent table — deep-linked conversation titles, bucket
 chips, raw execution status, time since last activity, and the question text
-when an agent stopped on one.
+when an agent stopped on one. Each card also shows a **last-activity**
+indicator, a **GitHub repo badge** (when the project's agents have opened
+pull requests), and an **agent progress bar** (settled resolved + idle share).
 
 The app **only reads** from your local agent-server API and never mutates
 anything: no conversations are created, stopped, or answered from this page.

@@ -70,10 +70,19 @@ async function request({ method = "GET", path } = {}) {
           c.parent_conversation_id === convBase.coordinator.conversation_id
             ? `${projectId}-${convBase.coordinator.conversation_id}`
             : c.parent_conversation_id,
+        // #33 demo: only the first project's rows carry a repo so the
+        // badge visibly differs per card in the screenshot.
+        pull_requests:
+          projectId === projectsFixture.projects[0].id
+            ? [{ owner: "TheJamLabs", repo: "CareLearn", number: 31 }]
+            : [],
       })),
       coordinator: {
         ...convBase.coordinator,
         conversation_id: `${projectId}-${convBase.coordinator.conversation_id}`,
+        pull_requests: projectId === projectsFixture.projects[0].id
+          ? [{ owner: "TheJamLabs", repo: "CareLearn", number: 31 }]
+          : [],
       },
     });
   }

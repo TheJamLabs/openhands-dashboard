@@ -148,6 +148,21 @@ const STYLES = `
   padding: 2px 8px; border-radius: 999px; background: var(--as-surface-raised);
   font-size: 12px; color: var(--as-text-muted);
 }
+.as-card-last-active { font-size: 12px; color: var(--as-text-dim); white-space: nowrap; }
+.as-card-repo {
+  padding: 2px 8px; border-radius: 999px; background: var(--as-surface-raised);
+  border: 1px solid var(--as-border); font-size: 12px; color: var(--as-text-secondary);
+  text-decoration: none; white-space: nowrap;
+}
+.as-card-repo:hover { color: var(--as-text); border-color: var(--as-text-dim); }
+.as-card-progress {
+  height: 4px; margin-top: 6px; border-radius: 999px; overflow: hidden;
+  background: var(--as-surface-raised);
+}
+.as-card-progress-fill {
+  display: block; height: 100%; border-radius: 999px;
+  background: color-mix(in srgb, var(--as-bucket-resolved) 70%, var(--as-text-dim));
+}
 .as-card-counts { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: auto; }
 .as-count-chip {
   display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 8px;
@@ -283,6 +298,7 @@ function normalizeProjectConversation(raw, { isCoordinator = false } = {}) {
     turn: raw.turn === "asking" || raw.turn === "finished" ? raw.turn : null,
     ask: capAsk(str(raw.ask)),
     updatedAt: str(raw.updated_at),
+    pullRequests: Array.isArray(raw.pull_requests) ? raw.pull_requests : [],
     isCoordinator,
     projectId: null,
   };
@@ -303,6 +319,7 @@ function normalizeSearchItem(raw) {
     turn: tags.turn === "asking" || tags.turn === "finished" ? tags.turn : null,
     ask: capAsk(str(tags.ask)), // B1: ask comes from tags.ask in fallback mode
     updatedAt: str(raw.updated_at),
+    pullRequests: [], // search items carry no pull_requests on 1.64.1
     isCoordinator: false, // coordinators are not flagged in fallback mode (RA1)
     projectId: str(tags.project),
   };
@@ -320,6 +337,32 @@ function normalizeProject(raw) {
     description: str(raw.description) ?? "",
     coordinatorConversationId: str(raw.coordinator_conversation_id),
   };
+}
+
+// GitHub repo links (#33): the projects API exposes no repository field on
+// 1.64.1, but ProjectConversation rows carry pull_requests:
+// [{owner, repo, number}]. The first well-formed entry names the repo the
+// project's agents actually work in; null when none is present (badge hides).
+function projectRepo(rows) {
+  for (const row of rows) {
+    const prs = Array.isArray(row.pullRequests) ? row.pullRequests : [];
+    for (const pr of prs) {
+      if (!isPlainObject(pr)) continue;
+      const owner = str(pr.owner);
+      const repo = str(pr.repo);
+      if (owner && repo) return { owner, repo };
+    }
+  }
+  return null;
+}
+
+// Agent progress (#33): share of conversations that are settled
+// (resolved/idle) vs the rest. This is agent-state progress, NOT GitHub
+// issue burndown — the local API exposes no issue data (see projectRepo).
+function agentProgress(counts, total) {
+  if (!total) return null;
+  const settled = (counts.resolved ?? 0) + (counts.idle ?? 0);
+  return settled / total;
 }
 
 // ---------------------------------------------------------------------------
@@ -373,7 +416,7 @@ async function fetchProjectsMode(host, projectsRaw) {
       const row = normalizeProjectConversation(coordinatorRaw, { isCoordinator: true });
       if (row && !memberIds.has(row.id)) coordinator = row;
     }
-    return { ...project, coordinator, members, error: null };
+    return { ...project, coordinator, members, repo: projectRepo([coordinator, ...members].filter(Boolean)), error: null };
   });
 }
 
@@ -506,6 +549,23 @@ function formatRelative(iso, now = Date.now()) {
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return `${hours}h ago`;
   return `${Math.floor(hours / 24)}d ago`;
+}
+
+// Project last-activity (#32): the most recent updated_at across the
+// project's rows (coordinator + members). Junk/missing timestamps are
+// ignored; null when nothing parseable exists.
+function lastActivityIso(rows) {
+  let latest = null;
+  let latestTime = -Infinity;
+  for (const row of rows) {
+    const iso = row && typeof row.updatedAt === "string" ? row.updatedAt : null;
+    if (!iso) continue;
+    const time = Date.parse(iso);
+    if (Number.isNaN(time) || time <= latestTime) continue;
+    latestTime = time;
+    latest = iso;
+  }
+  return latest;
 }
 
 function pollLabel(ms) {
@@ -725,6 +785,33 @@ function createController(host, root, storage) {
     if (project.description) toggle.append(el("p", "as-card-desc", project.description));
     if (project.coordinator) toggle.append(el("span", "as-badge", "Coordinator"));
 
+    const lastActive = lastActivityIso(rows);
+    const lastActiveEl = el(
+      "span",
+      "as-card-last-active",
+      lastActive ? `Last active: ${formatRelative(lastActive)}` : "No activity",
+    );
+    if (lastActive) lastActiveEl.title = lastActive;
+    toggle.append(lastActiveEl);
+
+    // GitHub repo badge (#33): derived from pull_requests on the rows; a
+    // plain deep-link to github.com, opened in a new tab. Hidden when no
+    // row carries a well-formed owner/repo (the common case on 1.64.1
+    // until agents open PRs).
+    const repo = project.repo ?? projectRepo(rows);
+    if (repo) {
+      const repoLink = el(
+        "a",
+        "as-card-repo",
+        `${repo.owner}/${repo.repo} ↗`,
+      );
+      repoLink.href = `https://github.com/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo)}/issues`;
+      repoLink.target = "_blank";
+      repoLink.rel = "noopener noreferrer";
+      repoLink.addEventListener("click", (event) => event.stopPropagation());
+      toggle.append(repoLink);
+    }
+
     const cardCounts = el("span", "as-card-counts");
     for (const bucket of BUCKET_ORDER) {
       const count = counts[bucket];
@@ -739,6 +826,24 @@ function createController(host, root, storage) {
     }
     toggle.append(cardCounts);
     toggle.append(el("span", "as-chevron", isExpanded ? "▾" : "▸"));
+
+    // Agent progress bar (#33): settled (resolved+idle) share of the
+    // project's conversations. Hidden for empty or failed cards.
+    const progress = agentProgress(counts, rows.length);
+    let bar = null;
+    if (progress !== null && !project.error) {
+      const pct = Math.round(progress * 100);
+      bar = el("div", "as-card-progress");
+      bar.setAttribute("role", "progressbar");
+      bar.setAttribute("aria-valuemin", "0");
+      bar.setAttribute("aria-valuemax", "100");
+      bar.setAttribute("aria-valuenow", String(pct));
+      bar.setAttribute("aria-label", `Agent progress: ${pct}% settled`);
+      bar.title = `Agent progress: ${pct}% settled (resolved + idle of ${rows.length})`;
+      const fill = el("span", "as-card-progress-fill");
+      fill.style.width = `${pct}%`;
+      bar.append(fill);
+    }
 
     const body = el("div", "as-card-body");
     body.hidden = !isExpanded;
@@ -761,7 +866,9 @@ function createController(host, root, storage) {
       for (const row of rows) body.append(renderRow(row));
     }
 
-    card.append(toggle, body);
+    card.append(toggle);
+    if (bar) card.append(bar);
+    card.append(body);
     return card;
   }
 
@@ -978,6 +1085,10 @@ export const __test = {
   normalizeProjectConversation,
   normalizeSearchItem,
   normalizeProject,
+  lastActivityIso,
+  formatRelative,
+  projectRepo,
+  agentProgress,
   fetchData,
   fetchFallbackMode,
   fetchProjectsMode,

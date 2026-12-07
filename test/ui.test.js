@@ -603,6 +603,133 @@ describe("WL-15: lifecycle hardening", () => {
 });
 
 // QA gap-closing tests (qa stage).
+describe("#32/#33: card last-active, repo badge, agent progress", () => {
+  const edgeBase = edge.project_conversations_unknown_statuses.conversations[0];
+  const mk = (id, status, extra = {}) => ({
+    ...edgeBase,
+    conversation_id: id,
+    title: id,
+    execution_status: status,
+    ...extra,
+  });
+
+  it("shows Last active with the most recent conversation timestamp", async () => {
+    const { root } = await mountBoard({
+      projects: { projects: [{ ...projectsFixture.projects[0], id: "p-la", name: "LA project" }] },
+      extraRoutes: [
+        routes.json("/api/projects/p-la/conversations", {
+          project_id: "p-la",
+          coordinator: null,
+          conversations: [
+            mk("a1", "idle", { updated_at: "2026-12-06T10:00:00Z" }),
+            mk("a2", "running", { updated_at: "2026-12-06T12:30:00Z" }),
+            mk("a3", "idle", { updated_at: "2026-12-06T11:00:00Z" }),
+          ],
+        }),
+      ],
+    });
+    const indicator = root.querySelector(".as-card .as-card-last-active");
+    expect(indicator).toBeTruthy();
+    expect(indicator.textContent).toMatch(/^Last active: /);
+    expect(indicator.title).toBe("2026-12-06T12:30:00Z");
+  });
+
+  it("shows No activity when timestamps are junk", async () => {
+    const { root } = await mountBoard({
+      projects: { projects: [{ ...projectsFixture.projects[0], id: "p-na", name: "NA project" }] },
+      extraRoutes: [
+        routes.json("/api/projects/p-na/conversations", {
+          project_id: "p-na",
+          coordinator: null,
+          conversations: [mk("n1", "idle", { updated_at: "garbage" })],
+        }),
+      ],
+    });
+    const indicator = root.querySelector(".as-card .as-card-last-active");
+    expect(indicator.textContent).toBe("No activity");
+    expect(indicator.title).toBeFalsy();
+  });
+
+  it("renders a GitHub repo badge when a row carries pull_requests", async () => {
+    const { root } = await mountBoard({
+      projects: { projects: [{ ...projectsFixture.projects[0], id: "p-rp", name: "RP project" }] },
+      extraRoutes: [
+        routes.json("/api/projects/p-rp/conversations", {
+          project_id: "p-rp",
+          coordinator: null,
+          conversations: [
+            mk("r1", "idle", { pull_requests: [{ owner: "TheJamLabs", repo: "cool-app", number: 7 }] }),
+          ],
+        }),
+      ],
+    });
+    const link = root.querySelector(".as-card .as-card-repo");
+    expect(link).toBeTruthy();
+    expect(link.tagName).toBe("A");
+    expect(link.textContent).toContain("TheJamLabs/cool-app");
+    expect(link.getAttribute("href")).toBe("https://github.com/TheJamLabs/cool-app/issues");
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toContain("noopener");
+    // clicking the badge must not toggle the card
+    const toggle = root.querySelector(".as-card-toggle");
+    const before = toggle.getAttribute("aria-expanded");
+    link.click();
+    expect(toggle.getAttribute("aria-expanded")).toBe(before);
+  });
+
+  it("hides the repo badge when no row has pull_requests", async () => {
+    const { root } = await mountBoard({
+      projects: { projects: [{ ...projectsFixture.projects[0], id: "p-nr", name: "NR project" }] },
+      extraRoutes: [
+        routes.json("/api/projects/p-nr/conversations", {
+          project_id: "p-nr",
+          coordinator: null,
+          conversations: [mk("x1", "idle", { pull_requests: [] })],
+        }),
+      ],
+    });
+    expect(root.querySelector(".as-card .as-card-repo")).toBeNull();
+  });
+
+  it("renders an agent progress bar with the settled share", async () => {
+    const { root } = await mountBoard({
+      projects: { projects: [{ ...projectsFixture.projects[0], id: "p-pg", name: "PG project" }] },
+      extraRoutes: [
+        routes.json("/api/projects/p-pg/conversations", {
+          project_id: "p-pg",
+          coordinator: null,
+          conversations: [
+            mk("g1", "finished", { resolved: "auto" }), // resolved
+            mk("g2", "idle"), // idle
+            mk("g3", "running"), // working
+            mk("g4", "stuck"), // stalled
+          ],
+        }),
+      ],
+    });
+    const bar = root.querySelector(".as-card .as-card-progress");
+    expect(bar).toBeTruthy();
+    expect(bar.getAttribute("role")).toBe("progressbar");
+    expect(bar.getAttribute("aria-valuenow")).toBe("50"); // 2 of 4 settled
+    expect(bar.querySelector(".as-card-progress-fill").style.width).toBe("50%");
+    expect(bar.getAttribute("aria-label")).toContain("Agent progress");
+  });
+
+  it("hides the progress bar for an empty project", async () => {
+    const { root } = await mountBoard({
+      projects: { projects: [{ ...projectsFixture.projects[0], id: "p-pe", name: "PE project" }] },
+      extraRoutes: [
+        routes.json("/api/projects/p-pe/conversations", {
+          project_id: "p-pe",
+          coordinator: null,
+          conversations: [],
+        }),
+      ],
+    });
+    expect(root.querySelector(".as-card .as-card-progress")).toBeNull();
+  });
+});
+
 describe("QA gap tests (UI)", () => {
   it("keyboard: Enter on a row title navigates to the conversation", async () => {
     const { root, dispose } = await mountBoard();
