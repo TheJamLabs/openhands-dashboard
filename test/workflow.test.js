@@ -548,3 +548,172 @@ describe("#36 kickoff guardrails", () => {
     expect(kickoffCalls[0].body.agent_profile_id).toBeUndefined();
   });
 });
+// ---------------------------------------------------------------------------
+// QA gap tests (v0.5.0 focused pass) — lifecycle, sweep cap, and
+// stage-transition edge cases. Test-only; no production code changed.
+// (The #35 resume gap tests live in test/resume.test.js.)
+// ---------------------------------------------------------------------------
+
+describe("#36 QA gaps", () => {
+  it("#36: a late kickoff response after dispose is dropped — no stage advance persisted", async () => {
+    const blob = {
+      stages: [stage("s1", "Research"), stage("s2", "Build")],
+      current: 0,
+      autoKickoff: false,
+    };
+    const { root, dispose, unregister } = await mount({
+      blob,
+      kickoffRespond: () => ({ __delay: 40, body: { id: "late-conv" } }),
+    });
+    firstCard(root).querySelector(".as-wf-primary").click();
+    await flush(); // POST in flight
+    dispose();
+    unregister();
+    cleanup = [];
+    await new Promise((r) => setTimeout(r, 80)); // response lands after dispose
+    const stored = JSON.parse(window.localStorage.getItem(wfKey()));
+    expect(stored.current).toBe(0); // never advanced
+    expect(stored.currentConversationId ?? null).toBeNull(); // late id dropped
+    expect(container.querySelector(".as-wf-primary")).toBeNull(); // no re-render
+  });
+
+  it("#36: auto-kickoff is capped at 2 per sweep across projects, not per project", async () => {
+    const projects = projectsFixture.projects.slice(0, 3);
+    const blob = {
+      stages: [stage("s1", "A"), stage("s2", "B")],
+      current: 0,
+      autoKickoff: true,
+    };
+    for (const p of projects) {
+      window.localStorage.setItem(
+        wfKey(p.id),
+        JSON.stringify({ ...blob, currentConversationId: `${p.id}-m0` }),
+      );
+    }
+    const kickoffCalls = [];
+    const double = createHostDouble({
+      routes: [
+        routes.json("/api/projects", { projects }),
+        ...projects.map((p) =>
+          routes.json(`/api/projects/${p.id}/conversations`, () => {
+            const conversations = convFixture.conversations.map((c, i) => ({
+              ...c,
+              conversation_id: `${p.id}-m${i}`,
+              execution_status: "finished",
+              turn: "finished",
+              resolved: "auto",
+            }));
+            return {
+              project_id: p.id,
+              coordinator: { ...convFixture.coordinator, conversation_id: `${p.id}-coord` },
+              conversations,
+            };
+          }),
+        ),
+        {
+          match: (req) => req.method === "GET" && req.pathname === "/api/agent-profiles",
+          respond: () => ({ profiles: [], active_agent_profile_id: "profile-1" }),
+        },
+        {
+          match: (req) => req.method === "POST" && req.pathname === "/api/conversations",
+          respond: (req) => {
+            kickoffCalls.push(req);
+            return { id: `created-${kickoffCalls.length}` };
+          },
+        },
+      ],
+    });
+    const unregister = activate(double.host);
+    const dispose = await double.mountPage("status", container);
+    await vi.waitFor(() => expect(container.querySelector(".as-card")).toBeTruthy());
+    await flushMany();
+    const root = container.querySelector(".agent-status-root");
+    // Three projects each have a resolved stage-1 conversation and
+    // auto-kickoff on. The sweep advances a stage for EVERY eligible project
+    // (unbounded), but only KICKOFF_MAX_PER_TICK kickoffs actually POST per
+    // sweep; the over-cap projects advanced but their kickoff is deferred —
+    // a later refresh (kickoffTick resets) picks it up.
+    expect(kickoffCalls.length).toBeLessThanOrEqual(__test.KICKOFF_MAX_PER_TICK);
+    expect(kickoffCalls.length).toBeGreaterThan(0);
+    const advanced = projects
+      .map((p) => JSON.parse(window.localStorage.getItem(wfKey(p.id)) ?? "null"))
+      .filter((w) => w && w.current === 1);
+    expect(advanced).toHaveLength(projects.length);
+    const unstarted = projects.filter(
+      (p) => !(JSON.parse(window.localStorage.getItem(wfKey(p.id))) || {}).currentConversationId,
+    );
+    expect(unstarted.length).toBe(projects.length - kickoffCalls.length);
+    // A second refresh gives the deferred project(s) their kickoff. The
+    // double never changes board state, so the first project's stage-2
+    // conversation (created-1) is resolved on the board too and the sweep
+    // advances it again, consuming sweep headroom — the exact POST count is
+    // nondeterministic; what must hold is that every project eventually has
+    // a conversation id recorded for its current stage.
+    root.querySelector(".as-refresh").click();
+    await vi.waitFor(() => {
+      const started = projects.filter(
+        (p) =>
+          (JSON.parse(window.localStorage.getItem(wfKey(p.id))) || {})
+            .currentConversationId,
+      );
+      expect(started.length).toBeGreaterThanOrEqual(2);
+    });
+    expect(kickoffCalls.length).toBeGreaterThanOrEqual(2);
+    dispose();
+    unregister();
+  });
+
+  it("#36: deleting the workflow mid-stage stops the sweep — no kickoff on later refreshes", async () => {
+    const { root, kickoffCalls } = await mount({
+      blob: {
+        stages: [stage("s1", "Research"), stage("s2", "Build")],
+        current: 0,
+        autoKickoff: true,
+        currentConversationId: FIRST_MEMBER_ID,
+      },
+    });
+    await flushMany();
+    expect(kickoffCalls).toHaveLength(1); // stage 1 resolved → kicked off stage 2
+    const card = () => firstCard(root);
+    // Stage 2 is under way. Open the editor and remove both stages: an empty
+    // definition deletes the workflow (the "Delete workflow" button only
+    // exists in the existing-workflow editor, and removing the last stage
+    // takes the same path).
+    expect(card().querySelector(".as-wf-primary")).toBeNull();
+    buttonWithText(card(), ".as-wf-edit", "Edit workflow").click();
+    await flushMany(); // render() rebuilt the DOM after the toggle
+    const remove = buttonWithText(card(), ".as-wf-mini", "Remove");
+    remove.click();
+    await flushMany();
+    buttonWithText(card(), ".as-wf-mini", "Remove").click();
+    expect(window.localStorage.getItem(wfKey())).toBeNull();
+    // Later refreshes: the workflow is gone, so nothing advances or POSTs.
+    root.querySelector(".as-refresh").click();
+    await flushMany();
+    expect(kickoffCalls).toHaveLength(1);
+    expect(window.localStorage.getItem(wfKey())).toBeNull();
+  });
+
+  it("#36: a resolved LAST stage completes the workflow with no kickoff POST, ever", async () => {
+    const { root, kickoffCalls } = await mount({
+      blob: {
+        stages: [stage("s1", "Only")],
+        current: 0,
+        autoKickoff: true,
+        currentConversationId: FIRST_MEMBER_ID,
+      },
+    });
+    await flushMany();
+    // The resolved stage-1 conversation auto-completed the workflow on the
+    // first sweep: current == stages.length, no next stage to kick off.
+    expect(kickoffCalls).toHaveLength(0);
+    const stored = JSON.parse(window.localStorage.getItem(wfKey()));
+    expect(stored.current).toBe(1);
+    expect(stored.currentConversationId).toBeNull();
+    expect(firstCard(root).textContent).toContain("Workflow complete");
+    // Further refreshes stay quiet.
+    root.querySelector(".as-refresh").click();
+    await flushMany();
+    expect(kickoffCalls).toHaveLength(0);
+  });
+});

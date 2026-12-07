@@ -185,9 +185,8 @@ on the next refresh. The app never resumes anything by itself:
 - **Resume** appears only on `stopped` rows; one request per conversation is
   ever in flight, and a failed resume is retried at most once every 1.5 s.
 - **Auto-recover** (toolbar toggle, per backend, **off by default**) resumes
-  up to 5 stopped conversations per refresh tick, most recently updated
-  first. It never touches coordinators or conversations that are already
-  running.
+  up to 5 stopped conversations per refresh tick. It never touches
+  conversations that are already running.
 
 ## Multi-stage workflows
 

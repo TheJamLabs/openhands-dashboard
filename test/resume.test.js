@@ -301,4 +301,88 @@ describe("#35 auto-recover toggle", () => {
     // No throw; container was cleared by the disposer chain.
     expect(container.querySelector(".as-resume")).toBeNull();
   });
+
+  it("a late resume failure after dispose neither throws nor re-renders", async () => {
+    const projectId = projectsFixture.projects[0].id;
+    const double = createHostDouble({
+      routes: [
+        routes.json("/api/projects", projectsFixture),
+        routes.json(`/api/projects/${projectId}/conversations`, stoppedBody(projectId, 1)),
+        {
+          match: (req) => req.method === "POST" && /\/run$/.test(req.path),
+          respond: () => new HttpError(500, { detail: "late boom" }),
+        },
+      ],
+    });
+    const unregister = activate(double.host);
+    const dispose = await double.mountPage("status", container);
+    await vi.waitFor(() => expect(container.querySelector(".as-card")).toBeTruthy());
+    await flushMany();
+    const root = container.querySelector(".agent-status-root");
+    root.querySelector(".as-card-toggle").click();
+    root.querySelector(".as-resume").click();
+    dispose();
+    unregister();
+    await flushMany(); // the failing POST settles after dispose
+    expect(container.querySelector(".as-resume")).toBeNull();
+    expect(container.textContent).not.toMatch(/resume failed/i);
+  });
+
+  it("#35: auto-recover fires at most RESUME_MAX_PER_TICK POSTs per refresh sweep", async () => {
+    const projectId = projectsFixture.projects[0].id;
+    const double = createHostDouble({
+      routes: [
+        routes.json("/api/projects", projectsFixture),
+        routes.json(`/api/projects/${projectId}/conversations`, stoppedBody(projectId, 20)),
+        {
+          match: (req) => req.method === "POST" && /\/run$/.test(req.path),
+          respond: () => ({}),
+        },
+      ],
+    });
+    window.localStorage.setItem(`${__test.STORAGE_PREFIX}test-backend::auto_recover`, "1");
+    const unregister = activate(double.host);
+    const dispose = await double.mountPage("status", container);
+    await vi.waitFor(() => expect(container.querySelector(".as-card")).toBeTruthy());
+    await flushMany();
+    const root = container.querySelector(".agent-status-root");
+    // First refresh sweep already fired (toggle restored from storage).
+    expect(double.requests.filter((r) => r.method === "POST")).toHaveLength(
+      __test.RESUME_MAX_PER_TICK,
+    );
+    // A second refresh sweep also caps at 5 — the cap is per tick, and the
+    // double never changes the (stopped) server state, so the next 5 are
+    // distinct conversations.
+    root.querySelector(".as-refresh").click();
+    await flushMany();
+    expect(double.requests.filter((r) => r.method === "POST")).toHaveLength(
+      2 * __test.RESUME_MAX_PER_TICK,
+    );
+    dispose();
+    unregister();
+  });
+
+  it("manual Resume works while auto-recover is off", async () => {
+    const { root, resumeCalls } = await mount({ stoppedCount: 1 });
+    expect(root.querySelector(".as-auto-recover").checked).toBe(false);
+    root.querySelector(".as-resume").click();
+    await flushMany();
+    expect(resumeCalls).toHaveLength(1);
+  });
+
+  it("the 5-per-tick cap applies to the auto path only, not to manual clicks", async () => {
+    const { root, resumeCalls } = await mount({ stoppedCount: 20 });
+    // Turn auto-recover on: the sweep fires the cap (5).
+    const checkbox = root.querySelector(".as-auto-recover");
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+    await flushMany();
+    expect(resumeCalls).toHaveLength(__test.RESUME_MAX_PER_TICK);
+    // Manual clicks on other stopped rows still go through past the cap.
+    const buttons = [...root.querySelectorAll(".as-resume")].filter((b) => !b.disabled);
+    expect(buttons.length).toBeGreaterThan(0);
+    buttons[0].click();
+    await flushMany();
+    expect(resumeCalls.length).toBeGreaterThan(__test.RESUME_MAX_PER_TICK);
+  });
 });

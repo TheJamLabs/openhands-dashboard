@@ -266,3 +266,147 @@ repo badge inside the card toggle, already covered.
   documents the feature accurately (verified against behaviour, including the
   Other-at-zero rule, name-match retention, Unassigned-last, and persistence).
   No doc changes required from this pass.
+
+---
+
+# QA Report — v0.4.0 + v0.5.0 recovery rounds (#35 resume/auto-recover, #36 workflow auto-kickoff)
+
+Focused QA pass, 2026-12-07. Replacement for the stuck QA conversation; picked
+up its uncommitted work (test/resume.test.js gap tests, screenshots 21–29) and
+preserved it. Strict review because these rounds are the first to MUTATE
+(server-side POSTs), not just read.
+
+## Verdict
+
+**PASS** — 0 Blocking. 2 new risk-accepted (RA-Q24, RA-Q25). Suite 188 → 197
+tests (9 files); the single failure is the known RA-S12 pending-decision test,
+kept uncommitted per the brief (see §5). Static validator passed.
+
+## 1. Runs
+
+- Baseline (with the stuck QA's uncommitted resume.test.js): 191 tests,
+  1 failed — the RA-S12 coordinator gap test, failing exactly as security
+  predicted (sweep POSTs `/run` on the stopped coordinator).
+- After this pass: **197 tests, 1 failed** (RA-S12 only), 196 passed.
+- `validate-extension.mjs`: passed at every checkpoint.
+- No production code changed in this pass (test + docs only).
+
+## 2. Code-path review
+
+### #35 resume / auto-recover (6855ff6)
+
+- Request shape verified: `POST /api/conversations/<encodeURIComponent(id)>/run`
+  with body `{}`; root-relative; pure-shape tests assert both.
+- State targeting: `resumeConversation` re-checks `row.executionStatus ===
+  "stopped"` at call time (not just at render), so RUNNING/PAUSED/FINISHED/
+  resolved rows can never be targeted even with a stale closure. The Resume
+  button renders only on stopped rows.
+- Guardrails verified: one in-flight POST per conversation (`resumeInFlight`
+  Set, double-click test), 1.5 s per-conversation failure cooldown
+  (`resumeCooldown`, retry-after-debounce test), silent failure (no error UI,
+  test), auto path gated by `autoRecover` (default off, strict `"1"` restore,
+  per-backend key) and capped at `RESUME_MAX_PER_TICK = 5` per sweep.
+- Sweep cap is per tick and resets each refresh (new QA test proves 5+5 over
+  two sweeps with unchanged server state).
+- Coordinator exclusion is **status-based only** — see RA-S12/§5.
+
+### #36 workflow auto-kickoff (19aff7a)
+
+- Kickoff shape verified: `POST /api/conversations` with minimal
+  StartConversationRequest — `workspace` LocalWorkspace, `initial_message`
+  `{role:"user", content:[text], run:true}`, `agent_profile_id` resolved from
+  `GET /api/agent-profiles` (omitted, and the 422 surfaced visibly, when
+  resolution fails). No project tag (server refuses client-created members —
+  documented limitation). No secrets traverse the app (profile id only).
+- Transition detection: `stageConversation` looks the recorded
+  `currentConversationId` up across the WHOLE board (kickoff conversations
+  land Unassigned); `stageComplete` = Resolved bucket (finished + resolved).
+  Running/asking/needs-you stage conversations never advance (test).
+- Duplicate prevention: stage index advances once; `currentConversationId`
+  recorded after success blocks re-kickoff (later-refresh test);
+  `kickoffInFlight` per project blocks double-clicks (test); per-project
+  5 s failure back-off with inline error (test); auto cap
+  `KICKOFF_MAX_PER_TICK = 2` per sweep.
+- Edge cases exercised by new QA tests: late kickoff response after dispose
+  is dropped (no stage advance, no id persisted, no re-render); workflow
+  deleted mid-stage stops all future kickoffs; a resolved LAST stage completes
+  the workflow with zero POSTs, ever; cap semantics across 3 projects (below).
+- localStorage junk: `parseWorkflow` rejects non-JSON/wrong-shape/partial
+  stages, clamps out-of-range `current`, normalizes missing
+  `currentConversationId` (existing tests + code read).
+
+## 3. QA gap tests added (this pass, test-only)
+
+`test/workflow.test.js` — new `#36 QA gaps` describe (4 tests):
+
+1. Late kickoff response after dispose is dropped — no stage advance, no
+   `currentConversationId` persisted, no re-render.
+2. Auto-kickoff cap across projects: 3 eligible projects → at most 2 POSTs in
+   the first sweep; all 3 advance; a later refresh (tick reset) starts the
+   deferred project(s).
+3. Deleting the workflow mid-stage (remove all stages → key deleted) stops
+   the sweep — no kickoff on later refreshes.
+4. A resolved LAST stage completes the workflow (`current == length`) with no
+   kickoff POST, on first sweep or later refreshes.
+
+`test/resume.test.js` — two more tests appended to the stuck QA's block:
+
+5. A late resume FAILURE after dispose neither throws nor re-renders (the
+   existing dispose test only covered a late success).
+6. Auto-recover fires at most `RESUME_MAX_PER_TICK` POSTs per refresh sweep —
+   5 on the first sweep (toggle restored from storage) and 5 more on a second
+   refresh with unchanged (stopped) server state.
+
+The stuck QA's three uncommitted tests (manual Resume while auto is off; cap
+applies to auto only, not manual clicks; the RA-S12 coordinator test) were
+kept as-is; a trailing-newline fix was applied to the file.
+
+## 4. Findings (v0.4.0 + v0.5.0)
+
+### Blocking
+
+**None.**
+
+### Risk-accepted (new)
+
+| ID | Finding | Disposition |
+|---|---|---|
+| RA-Q24 | The sweep cap bounds POSTs per tick, but `workflowSweep` advances the stage index for EVERY eligible project in one sweep (unbounded localStorage writes); over-cap projects are left advanced-but-not-started until the next sweep's tick reset. | Deterministic, self-healing (next refresh starts them — new test proves it), and the write volume is trivial. Accepted; noted for the next coder touch if a cap-on-advance is ever wanted. |
+| RA-Q25 | docs/user-guide.md said auto-recover resumes stopped conversations "most recently updated first" and "never touches coordinators"; the sweep iterates `allRowsOf` order (no recency sort) and does NOT exclude coordinators by role (RA-S12). | **Fixed in this pass** (docs-only): the user-guide now claims only the verified behaviour (≤5 per tick, never touches running conversations) and drops the coordinator claim pending the RA-S12 product decision. |
+
+### Carry-forward
+
+RA-Q1…RA-Q23 remain risk-accepted; none invalidated by #35/#36. RA-S12
+(security) is tracked in §5 below.
+
+## 5. RA-S12 — pending product decision (coordinator exclusion)
+
+The gap test "a stopped coordinator is never restarted by auto-recover"
+(FAILS against current code: the sweep restarts the stopped coordinator) is
+**kept UNCOMMITTED** in `test/resume.test.js`, annotated with a
+KNOWN-FAILING/RA-S12 comment, per the brief. It is NOT marked
+`it.fails`/`it.skip` because either would misrepresent one side of the
+pending decision. Consequences for others running `npx vitest run` on the
+committed tree: the committed suite is green (196/196 of the committed
+tests); the failure only appears in working trees that carry the uncommitted
+test. The user has been asked whether auto-recover should exclude
+coordinators by role; until that is answered, neither the test expectation
+nor the production code changes.
+
+## 6. Notes for downstream stages
+
+- **visual-review**: screenshots 21–29 exist (21–26 modified, 27–29 new, all
+  uncommitted from the stuck QA's session); verify they match the current UI
+  before use. New DOM: `.as-resume` (row button, "Resuming…"/disabled/
+  aria-busy pending), `.as-auto-recover` (toolbar checkbox + tooltip "max 5
+  per refresh"), `.as-wf*` (workflow section: status line, `.as-wf-primary`
+  "Starting stage…"/disabled pending, `.as-wf-error` inline, `.as-wf-auto`
+  per-project toggle, editor rows).
+- **documentation**: RA-Q25 was fixed in this pass (docs-only): the
+  user-guide's auto-recover bullets now match verified behaviour. Everything
+  else in the Resuming/Multi-stage sections matches verified behaviour,
+  including the honest limitations (mounted-only, Unassigned landings,
+  localStorage-only definitions).
+- **coder** (only if the user decides role-exclusion): the fix is a
+  `row.isCoordinator` skip in `autoRecoverSweep` (the flag is already
+  normalized); the pending test then passes as written.
