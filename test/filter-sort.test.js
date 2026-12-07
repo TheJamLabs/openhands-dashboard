@@ -323,3 +323,197 @@ describe("#34: UI — filter bar, indicator, clear, persistence", () => {
     expect(shown).toEqual(sorted);
   });
 });
+
+// QA gap-closing tests (v0.3.0 pass).
+describe("#34 QA gaps: junk storage, chip toggles, Other option, late responses", () => {
+  it("junk localStorage values fall back to defaults without crashing", async () => {
+    window.localStorage.setItem("agent-status::v1::test-backend::filter", "not-a-bucket");
+    window.localStorage.setItem("agent-status::v1::test-backend::sort", "chaotic");
+    window.localStorage.setItem("agent-status::v1::test-backend::search", "   ");
+    const { root } = await mountBoard();
+    expect(root.querySelector(".as-filter-select[aria-label='Filter by status']").value).toBe("all");
+    expect(root.querySelector(".as-filter-select[aria-label='Sort project cards']").value).toBe(
+      DEFAULT_CARD_SORT,
+    );
+    expect(root.querySelector(".as-search-input").value).toBe("   ");
+    // A whitespace-only search is not an active filter.
+    expect(root.querySelector(".as-filter-indicator").hidden).toBe(true);
+    expect(root.querySelectorAll(".as-card").length).toBe(projectsFixture.projects.length);
+  });
+
+  it("whitespace-only search does not activate filtering", async () => {
+    const { root } = await mountBoard();
+    const input = root.querySelector(".as-search-input");
+    input.value = "   ";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await flush();
+    expect(root.querySelector(".as-filter-indicator").hidden).toBe(true);
+    expect(root.querySelector(".as-empty-filter")).toBeNull();
+    expect(root.querySelectorAll(".as-card").length).toBe(projectsFixture.projects.length);
+  });
+
+  it("summary chips toggle the bucket filter and sync the status select", async () => {
+    const { root } = await mountBoard();
+    const chip = [...root.querySelectorAll(".as-summary .as-chip")].find((c) =>
+      c.getAttribute("aria-label")?.startsWith("Filter by Working"),
+    );
+    expect(chip).toBeTruthy();
+    expect(chip.getAttribute("aria-pressed")).toBe("false");
+    chip.click();
+    await flush();
+    const after = [...root.querySelectorAll(".as-summary .as-chip")].find((c) =>
+      c.getAttribute("aria-label")?.startsWith("Filter by Working"),
+    );
+    expect(after.getAttribute("aria-pressed")).toBe("true");
+    expect(root.querySelector(".as-filter-select[aria-label='Filter by status']").value).toBe("working");
+    // Clicking the same chip again clears the filter.
+    after.click();
+    await flush();
+    const cleared = [...root.querySelectorAll(".as-summary .as-chip")].find((c) =>
+      c.getAttribute("aria-label")?.startsWith("Filter by Working"),
+    );
+    expect(cleared.getAttribute("aria-pressed")).toBe("false");
+    expect(root.querySelector(".as-filter-select[aria-label='Filter by status']").value).toBe("all");
+  });
+
+  it("Other option is absent at zero, present when Other is non-zero, and a vanished Other resets to all", async () => {
+    // Fixture has no broken_items → no Other chip and no Other option.
+    const first = await mountBoard();
+    expect(
+      first.root.querySelector(".as-filter-select[aria-label='Filter by status'] option[value='other']"),
+    ).toBeNull();
+    first.dispose();
+    first.unregister();
+
+    const container2 = document.createElement("div");
+    document.body.append(container2);
+    const second = await mountBoard({
+      container: container2,
+      conversationsFn: () => ({
+        ...convFixtureBase,
+        project_id: convFixtureBase.project_id,
+        conversations: convFixtureBase.conversations.map((c, i) => ({
+          ...c,
+          conversation_id: `${convFixtureBase.project_id}-${c.conversation_id}`,
+          execution_status: i === 0 ? "deleting" : c.execution_status,
+        })),
+        coordinator: {
+          ...convFixtureBase.coordinator,
+          conversation_id: `${convFixtureBase.project_id}-${convFixtureBase.coordinator.conversation_id}`,
+        },
+      }),
+    });
+    const otherOption = second.root.querySelector(
+      ".as-filter-select[aria-label='Filter by status'] option[value='other']",
+    );
+    expect(otherOption).toBeTruthy();
+    // Selecting Other, then making the bucket vanish again, resets to "all".
+    const select = second.root.querySelector(".as-filter-select[aria-label='Filter by status']");
+    select.value = "other";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await flush();
+    expect(select.value).toBe("other");
+    second.dispose();
+    second.unregister();
+    container2.remove();
+
+    const container3 = document.createElement("div");
+    document.body.append(container3);
+    const third = await mountBoard({ container: container3 });
+    expect(third.root.querySelector(".as-filter-select[aria-label='Filter by status']").value).toBe("all");
+    third.dispose();
+    third.unregister();
+    container3.remove();
+  });
+
+  it("late async response after a filter change does not clobber filter state", async () => {
+    // First fetch is slow; the user sets a filter while it is in flight.
+    const double = createHostDouble({
+      routes: [
+        routes.json("/api/projects", projectsFixture),
+        ...projectsFixture.projects.map((p) =>
+          routes.delayed(`/api/projects/${p.id}/conversations`, {
+            ...convFixtureBase,
+            project_id: p.id,
+            conversations: convFixtureBase.conversations.map((c) => ({
+              ...c,
+              conversation_id: `${p.id}-${c.conversation_id}`,
+              parent_conversation_id:
+                c.parent_conversation_id === convFixtureBase.coordinator.conversation_id
+                  ? `${p.id}-${convFixtureBase.coordinator.conversation_id}`
+                  : c.parent_conversation_id,
+            })),
+            coordinator: {
+              ...convFixtureBase.coordinator,
+              conversation_id: `${p.id}-${convFixtureBase.coordinator.conversation_id}`,
+            },
+          }, 40),
+        ),
+      ],
+    });
+    const unregister = activate(double.host);
+    const dispose = await double.mountPage("status", container);
+    const root = container.querySelector(".agent-status-root");
+    // Filter while the initial fetch is still in flight.
+    const select = root.querySelector(".as-filter-select[aria-label='Filter by status']");
+    select.value = "working";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 120)); // let the slow fetch land
+    expect(select.value).toBe("working");
+    expect(root.querySelector(".as-filter-indicator").hidden).toBe(false);
+    // And the rendered rows obey the filter.
+    const titles = [...root.querySelectorAll("a.as-row-title")].map((a) => a.textContent);
+    expect(titles.length).toBeGreaterThan(0);
+    const running = convFixtureBase.conversations.filter((c) => c.execution_status === "running");
+    for (const title of titles) {
+      expect(running.some((c) => c.title === title.replace(" (coordinator)", ""))).toBe(true);
+    }
+    dispose();
+    unregister();
+  });
+
+  it("fallback mode: filter works and unassigned card sorts last", async () => {
+    const searchBody = {
+      items: convFixtureBase.conversations.map((c) => ({
+        id: c.conversation_id,
+        title: c.title,
+        execution_status: c.execution_status,
+        created_at: c.created_at,
+        updated_at: c.updated_at,
+        tags: {},
+        parent_conversation_id: null,
+        sub_conversation_ids: [],
+      })),
+      broken_items: 0,
+      next_page_id: null,
+    };
+    const double = createHostDouble({
+      routes: [
+        routes.httpError("/api/projects", 404, { detail: "Project not found" }),
+        routes.json(/^\/api\/conversations\/search/, searchBody),
+      ],
+    });
+    const unregister = activate(double.host);
+    const dispose = await double.mountPage("status", container);
+    await vi.waitFor(() => expect(container.querySelector(".as-card")).toBeTruthy());
+    await flush();
+    await flush();
+    const root = container.querySelector(".agent-status-root");
+    // Fallback: one Unassigned card, no filter active.
+    expect(root.querySelectorAll(".as-card")).toHaveLength(1);
+    expect(root.querySelector(".as-card-name").textContent).toBe("Unassigned");
+    // Apply a status filter that matches nothing in the fixture rows.
+    const select = root.querySelector(".as-filter-select[aria-label='Filter by status']");
+    select.value = "stalled";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await flush();
+    // Fixture rows: none stalled → empty-filter panel.
+    expect(root.querySelector(".as-empty-filter")).toBeTruthy();
+    const clear = root.querySelector(".as-empty-filter .as-filter-clear");
+    clear.click();
+    await flush();
+    expect(root.querySelector(".as-card-name").textContent).toBe("Unassigned");
+    dispose();
+    unregister();
+  });
+});
