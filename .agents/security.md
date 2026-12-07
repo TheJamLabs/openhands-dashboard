@@ -242,3 +242,117 @@ this stage (`e4bdc08`); `npm audit` and `validate-extension.mjs` are clean,
   visual-review should confirm it renders legibly.
 - No production code was modified by this stage; the only repo change is the
   dev-dependency bump.
+
+---
+
+# v0.2.0 focused security pass — features #32 (last-activity) + #33 (GitHub repo badge, agent progress bar)
+
+Stage: security (post-delivery feedback round). Date: 2026-12-07.
+Scope: commit `1a0d74c` on main, on top of the PASS verdict above (v0.1.0,
+`bb021db`). Focused pass on the new attack surface, not a re-audit of the
+unchanged core.
+
+**Verdict: PASS — 0 Blocking findings, 2 new risk-accepted (RA-S7, RA-S8).**
+
+## New attack surface and how it was checked
+
+### GitHub repo badge (the untrusted-string → href path)
+
+Flow: `pull_requests[].owner/repo` from ProjectConversation rows →
+`projectRepo(rows)` → `repoLink.href`. Verified:
+
+- **Scheme is statically pinned**: the template literal is
+  `https://github.com/${…}/${…}/issues` — the literal `https://github.com/`
+  prefix cannot be displaced by the interpolated values.
+- **Both values are `encodeURIComponent`-encoded**: demonstrated in-node that
+  `owner = "javascript:alert(1)"` yields
+  `https://github.com/javascript%3Aalert(1)/x/issues` (protocol stays
+  `https:`), and `owner = "a/b?c#d"`, `repo = "../../evil"` yield
+  `…/a%2Fb%3Fc%23d/..%2F..%2Fevil/issues` — no path traversal, no fragment
+  escape, no scheme swap.
+- **No `javascript:` sink exists**: the href is never built from raw API
+  strings; `owner`/`repo` also pass through `str()` (string-only) and
+  non-empty checks in `projectRepo`, junk entries are skipped (tested).
+- **Anchor hygiene**: `target="_blank"` with `rel="noopener noreferrer"`
+  (blocks `window.opener` reverse-tabnabbing and leaks no referrer); label
+  text via `textContent` (markup-like owner/repo strings render inert);
+  click handler only calls `event.stopPropagation()` (prevents card-toggle
+  on badge click — tested via `aria-expanded` unchanged); no other handlers
+  attached to the anchor.
+- **No programmatic contact with github.com**: the badge is a user-clicked
+  navigation, not a request. Grep over `extension.js`: no `fetch`/XHR/
+  WebSocket/EventSource anywhere; the only `https://` occurrence in the file
+  is the badge href template. The app's request surface remains the same
+  three root-relative GETs as v0.1.0 (no new endpoints; repo data rides on
+  the existing per-project conversations GET).
+
+### Last-activity indicator (#32)
+
+`lastActivityIso` picks the max parseable `updated_at` via `Date.parse` with
+NaN guard; output renders through `textContent` (relative label) and
+`element.title` (ISO string). Property assignment, not HTML — no injection
+path. Unparseable/missing timestamps → "No activity" with no title (tested).
+
+### Agent progress bar (#33)
+
+Pure client-side math over the app's own bucket counts; `pct` is an integer
+0–100 by construction (`Math.round(settled/total*100)`, total>0 guarded),
+used in `aria-valuenow`/`aria-label`/`style.width` — all inert sinks.
+Hidden for empty/failed cards (tested).
+
+### Lifecycle hygiene
+
+The new nodes (badge anchor, last-active span, progress bar) are appended to
+the per-mount card tree; no new module-level state (the three new functions
+`projectRepo`/`agentProgress`/`lastActivityIso` are pure). The one new
+listener (badge `stopPropagation`) is on a node inside `root`, so the
+existing disposer chain (`root.replaceChildren()` + full teardown) drops it
+with the mount; the v0.1.0 late-response/timer tests still cover the render
+path. No leaks introduced.
+
+### Regression checks
+
+- `npm test`: **6 files, 120 tests passed** (18 new: badge present/hidden,
+  href + rel + target assertions, no-toggle click, progress share, empty/
+  failed-card hiding, projectRepo junk-skip, lastActivityIso parse rules).
+- `npm audit`: **0 vulnerabilities** (prod and dev).
+- `validate-extension.mjs`: passes. Manifest/package diffs are version-only
+  (0.1.0 → 0.2.0); harness diff adds demo `pull_requests` (dev-only file).
+
+## Findings
+
+### Blocking
+
+**None.**
+
+### Risk-accepted (new this pass)
+
+| # | Finding | Evidence | Disposition |
+|---|---|---|---|
+| RA-S7 | Badge deep-links the user off-app to github.com; the app itself contacts no external origin | extension.js line ~808 (sole `https://` occurrence); no fetch/XHR in file | Navigation is user-initiated, scheme-pinned, `noopener noreferrer`, referrer-free. Accepted — this is the feature's purpose |
+| RA-S8 | Repo derivation picks the *first* well-formed `pull_requests` entry across coordinator+members, so a row whose agents opened PRs in a foreign repo could name that repo on the badge | `projectRepo` + tests | Cosmetic mislabel risk only (server-controlled data, inert rendering, no code/URL-scheme impact); worst case is a wrong-but-https GitHub link the user chooses to click. Accepted |
+
+### Design-level
+
+None. RA-S2 (host API 1 same-realm trust model) from v0.1.0 stands
+unchanged; the new code introduces no new trust boundaries.
+
+## Verdict (v0.2.0)
+
+**PASS.** 0 Blocking. The badge is the only untrusted-string→href path and it
+is scheme-pinned, doubly encoded, noopener-protected, textContent-labelled,
+and never fetched programmatically; the request surface is unchanged
+(GET-only, root-relative, host helper); lifecycle hygiene intact; suite at
+120 green; audit and validator clean.
+
+### Notes for QA / visual-review stages
+
+- Suite is now **120 tests** (was 119 at commit time; local run 120 — one
+  test added by the QA stage's gap-closing work).
+- Harness state for screenshots: first project's rows carry
+  `pull_requests` so the badge renders on exactly one card
+  (`.agents/screenshots/17-last-active-repo-progress.png`,
+  `18-card-closeup.png`).
+- Badge opens `target="_blank"` — visual review clicking it in the harness
+  will attempt a real navigation to github.com (harmless, but note the
+  sandbox may have no external network).
