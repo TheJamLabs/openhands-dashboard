@@ -36,6 +36,19 @@ const POLL_CHOICES = [
 ];
 const DEFAULT_POLL_MS = 15000;
 
+// Filter/sort (#34). Bucket filter values are bucket ids plus "all"; the
+// "other" option is only offered when the Other bucket is non-zero.
+const FILTER_VALUES = ["all", ...BUCKETS];
+const CARD_SORT_CHOICES = [
+  { value: "needs_first", label: "Needs-you first" },
+  { value: "stalled_first", label: "Stalled first" },
+  { value: "last_active", label: "Last active" },
+  { value: "name", label: "Name A–Z" },
+];
+const DEFAULT_CARD_SORT = "needs_first";
+// Fixed row rule: state severity, most recent activity first as tiebreak.
+const ROW_SEVERITY = { needs_you: 0, stalled: 1, working: 2, idle: 3, resolved: 4, other: 5 };
+
 const FALLBACK_PAGE_LIMIT = 100; // server max per openapi
 const FALLBACK_MAX_PAGES = 10; // L2 cap
 const FALLBACK_MAX_UNIQUE = 1000; // L2 cap
@@ -107,6 +120,30 @@ const STYLES = `
 .as-poll-select {
   min-height: 36px; padding: 0 8px; border: 1px solid var(--as-border); border-radius: 8px;
   background: var(--as-surface); cursor: pointer;
+}
+
+/* filter bar (#34) */
+.as-filter-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.as-filter-label { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--as-text-muted); }
+.as-filter-select, .as-search-input {
+  min-height: 36px; padding: 0 8px; border: 1px solid var(--as-border); border-radius: 8px;
+  background: var(--as-surface); color: var(--as-text); font: inherit; font-size: 13px; cursor: pointer;
+}
+.as-search-input { min-width: 180px; flex: 1 1 180px; max-width: 320px; cursor: text; }
+.as-search-input::placeholder { color: var(--as-text-dim); }
+.as-filter-indicator {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 12px;
+  border: 1px solid color-mix(in srgb, var(--as-bucket-working) 40%, transparent);
+  border-radius: 8px; background: color-mix(in srgb, var(--as-bucket-working) 12%, var(--as-surface));
+  font-size: 13px; color: var(--as-text-secondary);
+}
+.as-filter-clear {
+  min-height: 28px; padding: 0 10px; border: 1px solid var(--as-border); border-radius: 6px;
+  background: var(--as-surface); color: var(--as-text); font: inherit; font-size: 12px; cursor: pointer;
+}
+.as-empty-filter {
+  border: 1px solid var(--as-border-subtle); border-radius: 12px; background: var(--as-surface);
+  padding: 24px; text-align: center;
 }
 
 /* summary bar */
@@ -366,6 +403,98 @@ function agentProgress(counts, total) {
 }
 
 // ---------------------------------------------------------------------------
+// Filtering / sorting (#34) — pure helpers, no DOM, no state
+// ---------------------------------------------------------------------------
+
+function matchesQuery(row, query) {
+  if (!query) return true;
+  return (row.title ?? "").toLowerCase().includes(query);
+}
+
+// Rows matching the bucket filter (bucket id, or "all" for none) AND the
+// case-insensitive title substring. Sort order is fixed: severity first
+// (needs-you/stalled top), most recent activity first as tiebreak; rows with
+// no valid timestamp sort last within their severity.
+function filterSortRows(rows, { bucket = "all", query = "" } = {}) {
+  const q = query.trim().toLowerCase();
+  const matched = rows.filter(
+    (row) => (bucket === "all" || row.bucket === bucket) && matchesQuery(row, q),
+  );
+  return matched.sort((a, b) => {
+    const sev = (ROW_SEVERITY[a.bucket] ?? 5) - (ROW_SEVERITY[b.bucket] ?? 5);
+    if (sev !== 0) return sev;
+    const ta = Date.parse(a.updatedAt ?? "");
+    const tb = Date.parse(b.updatedAt ?? "");
+    const aValid = !Number.isNaN(ta);
+    const bValid = !Number.isNaN(tb);
+    if (aValid && bValid) return tb - ta;
+    if (aValid !== bValid) return aValid ? -1 : 1;
+    return 0;
+  });
+}
+
+// Projects whose rows contain at least one match (or that match the search
+// by name), then sorted by the selected rule. The "unassigned" pseudo-project
+// (fallback mode) sorts last in every rule.
+function filterSortProjects(projects, { bucket = "all", query = "", sort = DEFAULT_CARD_SORT } = {}) {
+  const q = query.trim().toLowerCase();
+  const filterActive = bucket !== "all" || q !== "";
+  const decorated = projects
+    .map((project) => {
+      const rows = [];
+      if (project.coordinator) rows.push(project.coordinator);
+      rows.push(...project.members);
+      const nameMatch = q !== "" && ((project.name ?? "").toLowerCase().includes(q)
+        || rows.some((r) => (r.title ?? "").toLowerCase().includes(q)));
+      const matchedRows = filterSortRows(rows, { bucket, query });
+      return { project, rows, matchedRows, nameMatch };
+    })
+    .filter(({ matchedRows, nameMatch, project }) => {
+      // Error projects are structural, not filter results: they always
+      // stay visible. Row-less projects only survive when no filter is
+      // active (with a filter, "no matches" is the honest answer).
+      if (project.error) return true;
+      const rowCount = (project.coordinator ? 1 : 0) + project.members.length;
+      if (rowCount === 0) return !filterActive;
+      return matchedRows.length > 0 || nameMatch;
+    });
+
+  const isUnassigned = (p) => p.project.id === "unassigned";
+  const byName = (a, b) => (a.project.name ?? "").localeCompare(b.project.name ?? "");
+  const byLastActive = (a, b) => {
+    const ta = Date.parse(lastActivityIso(a.rows) ?? "");
+    const tb = Date.parse(lastActivityIso(b.rows) ?? "");
+    const aValid = !Number.isNaN(ta);
+    const bValid = !Number.isNaN(tb);
+    if (aValid && bValid) return tb - ta;
+    if (aValid !== bValid) return aValid ? -1 : 1;
+    return byName(a, b);
+  };
+  const countBucket = (a, b, bucketId) => {
+    const ca = a.rows.filter((r) => r.bucket === bucketId).length;
+    const cb = b.rows.filter((r) => r.bucket === bucketId).length;
+    if (cb !== ca) return cb - ca; // more first
+    return byLastActive(a, b);
+  };
+
+  decorated.sort((a, b) => {
+    if (isUnassigned(a) !== isUnassigned(b)) return isUnassigned(a) ? 1 : -1;
+    switch (sort) {
+      case "stalled_first":
+        return countBucket(a, b, "stalled");
+      case "last_active":
+        return byLastActive(a, b);
+      case "name":
+        return byName(a, b);
+      case "needs_first":
+      default:
+        return countBucket(a, b, "needs_you");
+    }
+  });
+  return decorated.map(({ project, matchedRows }) => ({ ...project, matchedRows }));
+}
+
+// ---------------------------------------------------------------------------
 // fetchData — mode detection + paging + assembly (async), architecture §6
 // ---------------------------------------------------------------------------
 
@@ -592,6 +721,9 @@ function createController(host, root, storage) {
   const backendId = host.backend && str(host.backend.id) ? host.backend.id : "unknown";
   const pollKey = `${STORAGE_PREFIX}${backendId}::poll`;
   const expandedKey = `${STORAGE_PREFIX}${backendId}::expanded`;
+  const filterKey = `${STORAGE_PREFIX}${backendId}::filter`;
+  const searchKey = `${STORAGE_PREFIX}${backendId}::search`;
+  const sortKey = `${STORAGE_PREFIX}${backendId}::sort`;
 
   // Per-mount ownership (§9): generation counter, disposer chain, no module state.
   let generation = 0;
@@ -607,6 +739,21 @@ function createController(host, root, storage) {
 
   let pollMs = readPoll();
   const expanded = readExpanded();
+
+  // Filter/sort state (#34), namespaced per backend like the poll choice.
+  let filterBucket = "all";
+  let filterQuery = "";
+  let cardSort = DEFAULT_CARD_SORT;
+  try {
+    const rawFilter = storage.getItem(filterKey);
+    if (FILTER_VALUES.includes(rawFilter)) filterBucket = rawFilter;
+    const rawSearch = storage.getItem(searchKey);
+    if (typeof rawSearch === "string") filterQuery = rawSearch;
+    const rawSort = storage.getItem(sortKey);
+    if (CARD_SORT_CHOICES.some((c) => c.value === rawSort)) cardSort = rawSort;
+  } catch {
+    // storage unavailable — defaults
+  }
 
   function readPoll() {
     try {
@@ -683,10 +830,67 @@ function createController(host, root, storage) {
     summary.setAttribute("role", "region");
     summary.setAttribute("aria-label", "Global status counts");
 
+    // Filter bar (#34): bucket chips double as filter buttons, plus a
+    // status select, a title search, a card-sort select and a clear button.
+    const filterBar = el("div", "as-filter-bar");
+    filterBar.setAttribute("role", "region");
+    filterBar.setAttribute("aria-label", "Filter and sort");
+
+    const statusLabel = el("label", "as-filter-label", "Status");
+    const statusSelect = el("select", "as-filter-select");
+    statusSelect.setAttribute("aria-label", "Filter by status");
+    {
+      const allOption = el("option", null, "All statuses");
+      allOption.value = "all";
+      statusSelect.append(allOption);
+      for (const bucket of BUCKETS) {
+        if (bucket === "other") continue; // added dynamically when the bucket is non-zero
+        const option = el("option", null, BUCKET_META[bucket].label);
+        option.value = bucket;
+        statusSelect.append(option);
+      }
+      statusSelect.value = FILTER_VALUES.includes(filterBucket) ? filterBucket : "all";
+    }
+    statusLabel.append(statusSelect);
+
+    const searchInput = el("input", "as-search-input");
+    searchInput.type = "search";
+    searchInput.placeholder = "Search titles…";
+    searchInput.setAttribute("aria-label", "Search conversation titles");
+    searchInput.value = filterQuery;
+
+    const sortLabel = el("label", "as-filter-label", "Sort cards");
+    const sortSelect = el("select", "as-filter-select");
+    sortSelect.setAttribute("aria-label", "Sort project cards");
+    for (const choice of CARD_SORT_CHOICES) {
+      const option = el("option", null, choice.label);
+      option.value = choice.value;
+      sortSelect.append(option);
+    }
+    sortSelect.value = cardSort;
+    sortLabel.append(sortSelect);
+
+    const filterIndicator = el("span", "as-filter-indicator");
+    filterIndicator.hidden = true;
+    const filterIndicatorText = el("span", "as-filter-indicator-text");
+    const clearButton = el("button", "as-filter-clear", "Clear filter");
+    clearButton.type = "button";
+    clearButton.hidden = true;
+    clearButton.addEventListener("click", () => {
+      filterBucket = "all";
+      filterQuery = "";
+      persistFilter();
+      persistSearch();
+      searchInput.value = "";
+      render();
+    });
+    filterIndicator.append(filterIndicatorText, clearButton);
+    filterBar.append(statusLabel, searchInput, sortLabel, filterIndicator);
+
     const content = el("div", "as-cards");
     const footer = el("footer", "as-footer");
 
-    root.append(header, staleBanner, truncationBanner, flagOffBanner, summary, content, footer);
+    root.append(header, staleBanner, truncationBanner, flagOffBanner, summary, filterBar, content, footer);
 
     refreshButton.addEventListener("click", () => {
       refresh();
@@ -701,9 +905,52 @@ function createController(host, root, storage) {
       scheduleNext();
       render();
     });
+    statusSelect.addEventListener("change", () => {
+      const value = statusSelect.value;
+      filterBucket = FILTER_VALUES.includes(value) ? value : "all";
+      persistFilter();
+      render();
+    });
+    searchInput.addEventListener("input", () => {
+      filterQuery = searchInput.value;
+      persistSearch();
+      render();
+    });
+    sortSelect.addEventListener("change", () => {
+      const value = sortSelect.value;
+      cardSort = CARD_SORT_CHOICES.some((c) => c.value === value) ? value : DEFAULT_CARD_SORT;
+      persistSort();
+      render();
+    });
 
-    const dom = { header, updatedLine, refreshButton, pollSelect, staleBanner, truncationBanner, flagOffBanner, summary, content, footer };
+    const dom = {
+      header, updatedLine, refreshButton, pollSelect, staleBanner, truncationBanner,
+      flagOffBanner, summary, filterBar, statusSelect, searchInput, sortSelect,
+      filterIndicator, filterIndicatorText, clearButton, content, footer,
+    };
     return dom;
+  }
+
+  function persistFilter() {
+    try {
+      storage.setItem(filterKey, filterBucket);
+    } catch {
+      // best-effort
+    }
+  }
+  function persistSearch() {
+    try {
+      storage.setItem(searchKey, filterQuery);
+    } catch {
+      // best-effort
+    }
+  }
+  function persistSort() {
+    try {
+      storage.setItem(sortKey, cardSort);
+    } catch {
+      // best-effort
+    }
   }
 
   const dom = buildDom();
@@ -714,7 +961,8 @@ function createController(host, root, storage) {
     for (const bucket of BUCKET_ORDER) {
       const count = counts[bucket];
       if (bucket === "other" && count === 0) continue; // design §4.2: Other hidden at zero
-      const chip = el("span", "as-chip");
+      const chip = el("button", "as-chip");
+      chip.type = "button";
       chip.style.setProperty("--bucket-color", `var(${BUCKET_COLOR_VAR[bucket]})`);
       // design.md §4.1: tint fill only for needs/stalled when count > 0.
       if (count > 0 && (bucket === "needs_you" || bucket === "stalled")) chip.classList.add("as-tinted");
@@ -722,6 +970,16 @@ function createController(host, root, storage) {
       if (bucket === "stalled") chip.classList.add("as-stalled");
       if (emphasized && (bucket === "needs_you" || bucket === "stalled")) chip.classList.add("as-emphasized");
       if (count === 0) chip.classList.add("as-dim");
+      // #34: chips double as bucket-filter buttons (aria-pressed toggle).
+      const isActive = filterBucket === bucket;
+      chip.setAttribute("aria-pressed", String(isActive));
+      chip.setAttribute("aria-label", `Filter by ${BUCKET_META[bucket].label} (${count})`);
+      chip.title = isActive ? "Clear this filter" : `Filter by ${BUCKET_META[bucket].label}`;
+      chip.addEventListener("click", () => {
+        filterBucket = filterBucket === bucket ? "all" : bucket;
+        persistFilter();
+        render();
+      });
       chip.append(el("span", "as-chip-emoji", BUCKET_META[bucket].emoji));
       chip.append(el("span", null, BUCKET_META[bucket].label));
       chip.append(el("span", "as-chip-count", String(count)));
@@ -766,16 +1024,24 @@ function createController(host, root, storage) {
     return rowEl;
   }
 
-  function renderCard(project, mode) {
+  // #34: `matchedRows` (already filtered+sorted) replaces the raw row list
+  // when a filter is active; counts/chips/progress always reflect ALL rows
+  // of the project so the summary bar stays a global view.
+  function renderCard(project, mode, matchedRows) {
     const card = el("section", "as-card");
     const rows = [];
     if (project.coordinator) rows.push(project.coordinator);
     rows.push(...project.members);
     const counts = countRows(rows);
+    const filterActive = filterBucket !== "all" || filterQuery.trim() !== "";
+    const shownRows = matchedRows ?? rows;
+    // A row-less project is structural, not a filter result.
+    const emptyProject = rows.length === 0;
 
     const toggle = el("button", "as-card-toggle");
     toggle.type = "button";
-    const isExpanded = expanded.has(project.id);
+    // #34: auto-expand cards that carry matches while a filter is active.
+    const isExpanded = filterActive && !emptyProject ? shownRows.length > 0 : expanded.has(project.id);
     toggle.setAttribute("aria-expanded", String(isExpanded));
 
     const nameEl = el("h2", "as-card-name", project.name);
@@ -862,8 +1128,10 @@ function createController(host, root, storage) {
       body.append(errorRow);
     } else if (rows.length === 0) {
       body.append(el("p", "as-card-error", "No conversations in this project."));
+    } else if (filterActive && shownRows.length === 0) {
+      body.append(el("p", "as-card-error", "No conversations match the current filter."));
     } else {
-      for (const row of rows) body.append(renderRow(row));
+      for (const row of shownRows) body.append(renderRow(row));
     }
 
     card.append(toggle);
@@ -910,6 +1178,26 @@ function createController(host, root, storage) {
     dom.content.append(empty);
   }
 
+  // #34: distinct empty state when filters hide everything.
+  function renderEmptyFilter() {
+    dom.content.replaceChildren();
+    const empty = el("div", "as-empty-filter");
+    empty.append(el("p", "as-panel-title", "No conversations match the current filter"));
+    empty.append(el("p", "as-panel-hint", "Try a different status, a shorter search, or clear the filter."));
+    const clear = el("button", "as-filter-clear", "Clear filter");
+    clear.type = "button";
+    clear.addEventListener("click", () => {
+      filterBucket = "all";
+      filterQuery = "";
+      persistFilter();
+      persistSearch();
+      dom.searchInput.value = "";
+      render();
+    });
+    empty.append(clear);
+    dom.content.append(empty);
+  }
+
   function render() {
     if (disposed) return;
 
@@ -932,6 +1220,36 @@ function createController(host, root, storage) {
     }
     dom.flagOffBanner.hidden = !(snapshot && snapshot.mode === "fallback");
 
+    // Filter bar state (#34): keep the status select in sync with chip
+    // clicks; offer "Other" only when that bucket is non-zero.
+    const filterActive = filterBucket !== "all" || filterQuery.trim() !== "";
+    dom.statusSelect.value = filterBucket;
+    const otherOption = dom.statusSelect.querySelector('option[value="other"]');
+    if (snapshot) {
+      const otherCount = countRows(allRowsOf(snapshot)).other;
+      if (otherCount === 0 && filterBucket === "other") {
+        filterBucket = "all";
+        persistFilter();
+        dom.statusSelect.value = "all";
+      }
+      const hasOther = otherCount > 0;
+      if (hasOther && !otherOption) {
+        const option = el("option", null, BUCKET_META.other.label);
+        option.value = "other";
+        dom.statusSelect.append(option);
+      } else if (!hasOther && otherOption) {
+        otherOption.remove();
+      }
+    }
+    dom.filterIndicator.hidden = !filterActive;
+    dom.clearButton.hidden = !filterActive;
+    if (filterActive) {
+      const parts = [];
+      if (filterBucket !== "all") parts.push(`status: ${BUCKET_META[filterBucket].label}`);
+      if (filterQuery.trim() !== "") parts.push(`search: “${filterQuery.trim()}”`);
+      dom.filterIndicatorText.textContent = `Filtered — ${parts.join(" · ")}`;
+    }
+
     if (loading && !snapshot) {
       renderSkeleton();
       dom.footer.textContent = "";
@@ -948,12 +1266,32 @@ function createController(host, root, storage) {
     renderChips(dom.summary, rows, { emphasized: true });
 
     dom.content.replaceChildren();
-    const cards = snapshot.projects.map((project) => renderCard(project, snapshot.mode));
-    if (snapshot.unassigned.length > 0) cards.push(renderUnassignedCard(snapshot.unassigned));
-    if (cards.length === 0) {
-      renderEmpty(snapshot.mode);
+    const projects = [...snapshot.projects];
+    if (snapshot.unassigned.length > 0) {
+      projects.push({
+        id: "unassigned",
+        name: "Unassigned",
+        description: "",
+        coordinator: null,
+        members: snapshot.unassigned,
+        error: null,
+      });
+    }
+    const sorted = filterSortProjects(projects, {
+      bucket: filterBucket,
+      query: filterQuery,
+      sort: cardSort,
+    });
+    // Failed projects always stay visible (see filterSortProjects).
+    const shown = sorted;
+    if (snapshot.projects.length === 0 && snapshot.unassigned.length === 0) {
+      renderEmpty(snapshot.mode); // truly empty board, not a filter artifact
+    } else if (shown.length === 0) {
+      renderEmptyFilter();
     } else {
-      for (const card of cards) dom.content.append(card);
+      for (const project of shown) {
+        dom.content.append(renderCard(project, snapshot.mode, project.matchedRows));
+      }
     }
 
     dom.footer.textContent =
@@ -1094,6 +1432,12 @@ export const __test = {
   fetchProjectsMode,
   capAsk,
   pickArray,
+  filterSortRows,
+  filterSortProjects,
+  CARD_SORT_CHOICES,
+  FILTER_VALUES,
+  DEFAULT_CARD_SORT,
+  ROW_SEVERITY,
   BUCKETS,
   BUCKET_ORDER,
   BUCKET_META,

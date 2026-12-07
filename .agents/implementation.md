@@ -46,3 +46,15 @@ Visual contract: `.agents/design.md` + `DESIGN.md`.
 - Fix during this round: repo badge was derived from all rows at render time, which leaked the base fixture's coordinator PR repo onto every harness card; now `repo` is computed per project in `fetchProjectsMode` (fallback: `projectRepo(rows)` at render).
 - Version bumped 0.1.0 → 0.2.0 (canvas-extension.json, package.json); README intro updated.
 - Screenshots: `.agents/screenshots/17-last-active-repo-progress.png` (full board), `18-card-closeup.png` (first card close-up).
+
+## Post-delivery round 3 (user feedback #34 — filter / search / sort)
+
+| Item | Issue | Status | Files | Validation |
+|---|---|---|---|---|
+| Filter bar: status-bucket filter, title search, card sort | #34 | done | extension.js (`filterSortRows`, `filterSortProjects`, `CARD_SORT_CHOICES`, `DEFAULT_CARD_SORT`, `FILTER_VALUES`, filter-bar DOM + handlers, indicator/clear, auto-expand while filtering, per-backend localStorage keys `${backendId}::filter|search|sort`), test/filter-sort.test.js (new), test/ui.test.js (card lookup by name — cards are now sorted), test/harness.html (`filtered` state) | 12 new tests green (pure helpers: name-match keeps project, sort rules, error/row-less projects under filter; UI: filter+search+indicator+clear, persistence per backend across remount); full suite 145 green (7 files) |
+
+- Fix during this round: `statusSelect` change handler validated `statusSelect.value` against `FILTER_VALUES` before assigning `filterBucket` — the "Other" option is appended conditionally, so a stale persisted value previously crashed render (`BUCKET_META[undefined].label`).
+- Summary chips stay unfiltered (counts always reflect all conversations); indicator text `Filtered — status: <label>` / `search: "<q>"`; Clear resets status+search+sort to defaults.
+- Validator: passed. Screenshot: `.agents/screenshots/19-filtered-working.png` (harness `state=filtered`, Working filter applied).
+- Version bumped 0.2.0 → 0.3.0 (canvas-extension.json, package.json); docs/user-guide.md gained a "Filter and sort" section; docs/runbook.md test counts updated (7 suites, 145 tests).
+- Issue #34 created, board item on "agent-status delivery" set Done, issue closed with implementation comment.

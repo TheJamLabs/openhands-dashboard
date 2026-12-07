@@ -134,6 +134,25 @@ fallback mode.
 - Polling **pauses while the tab is hidden** and resumes when you come back,
   so idle tabs generate no load.
 
+## Filter and sort
+
+A filter bar sits between the summary chips and the project cards:
+
+- **Status filter** — an "All statuses" dropdown (Needs you, Stalled, Working,
+  Idle, Resolved, and Other when that bucket is non-zero). Only conversations
+  in the chosen bucket stay visible; summary counts always reflect *all*
+  conversations, so the chips stay truthful while you filter.
+- **Title search** — case-insensitive substring match on conversation titles.
+  A project card stays visible if its own name matches, even when none of its
+  rows do.
+- **Card sort** — Needs-you first (default), Stalled first, name A–Z, or last
+  active first. The Unassigned card always sorts last.
+- **Filter indicator + Clear** — while any filter or search is active, an
+  indicator names what is applied and a **Clear filter** button resets the
+  status, search, and sort to their defaults. Cards carrying matches
+  auto-expand while a filter is active, so you see the hits without clicking.
+- Your filter, search, and sort choices persist per backend across reloads.
+
 ## Deep links
 
 Conversation titles are links to `/conversations/<id>` in your Canvas — click

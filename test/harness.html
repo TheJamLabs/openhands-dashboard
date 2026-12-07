@@ -142,6 +142,19 @@ if (state === "loading") {
   if (state === "focus-refresh") {
     container.querySelector(".as-refresh").focus();
   }
+  if (state === "filtered") {
+    // Wait for cards, then apply the Working filter so the filtered view
+    // (indicator, clear button, auto-expanded hits) is captured.
+    await new Promise((resolve) => {
+      const t = setInterval(() => {
+        if (container.querySelector(".as-card")) { clearInterval(t); resolve(); }
+      }, 50);
+      setTimeout(() => { clearInterval(t); resolve(); }, 8000);
+    });
+    const select = container.querySelector(".as-filter-select[aria-label='Filter by status']");
+    select.value = "working";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  }
   if (state === "focus-select") {
     container.querySelector(".as-poll-select").focus();
   }

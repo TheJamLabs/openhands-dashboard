@@ -376,12 +376,18 @@ describe("WL-12: states — error panel, stale banner, per-card degradation (RA4
     const unregister = activate(double.host);
     const dispose = await double.mountPage("status", container);
     await vi.waitFor(() => expect(container.querySelectorAll(".as-card").length).toBe(projectsFixture.projects.length));
-    const cards = container.querySelectorAll(".as-card");
-    const failedCard = cards[1];
+    // Cards are sorted by the selected rule (#34), so locate the failed
+    // card by name instead of assuming fixture order.
+    const failedName = projectsFixture.projects[1].name;
+    const cards = [...container.querySelectorAll(".as-card")];
+    const failedCard = cards.find((card) => card.querySelector(".as-card-name").textContent === failedName);
+    expect(failedCard).toBeTruthy();
     failedCard.querySelector(".as-card-toggle").click();
     expect(failedCard.querySelector(".as-card-error").textContent).toMatch(/retry on next refresh/);
     // other cards unaffected
-    expect(cards[0].querySelector(".as-card-error")).toBe(null);
+    for (const card of cards) {
+      if (card !== failedCard) expect(card.querySelector(".as-card-error")).toBe(null);
+    }
     dispose();
     unregister();
   });

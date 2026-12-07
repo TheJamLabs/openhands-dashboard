@@ -13,7 +13,7 @@ them). Source of truth for the ops design: `.agents/ops.md`.
 1. `actions/checkout@v4` + `actions/setup-node@v4` (Node 20 — matches the
    vitest 5 floor)
 2. `npm ci` — lockfile-reproducible dev deps (vitest 5.1.2, jsdom)
-3. `npm test` — the vitest suite (120 tests at v0.2.0)
+3. `npm test` — the vitest suite (145 tests at v0.3.0)
 4. `node .github/scripts/validate-extension.mjs .` — the static Canvas App
    gate
 
@@ -21,7 +21,7 @@ them). Source of truth for the ops design: `.agents/ops.md`.
 
 | Gate | Command | Expected |
 |---|---|---|
-| Tests | `npm test` | 6 suites, 120 tests passed (v0.2.0), exit 0 |
+| Tests | `npm test` | 7 suites, 145 tests passed (v0.3.0), exit 0 |
 | Static validation | `node .github/scripts/validate-extension.mjs .` | `Canvas App validation passed`, exit 0 |
 | Dependency audit (optional, pre-release) | `npm audit --omit=dev` | 0 vulnerabilities (the shipped app has zero runtime deps) |
 
