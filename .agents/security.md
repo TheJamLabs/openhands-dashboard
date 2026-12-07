@@ -356,3 +356,124 @@ and never fetched programmatically; the request surface is unchanged
 - Badge opens `target="_blank"` — visual review clicking it in the harness
   will attempt a real navigation to github.com (harmless, but note the
   sandbox may have no external network).
+
+---
+
+# v0.3.0 focused security pass — feature #34 (filter bar: status filter, title search, card sort)
+
+Stage: security (post-delivery feedback round 3). Date: 2026-12-07.
+Scope: commit `8fba450` on main, on top of the v0.2.0 PASS verdict above.
+Focused pass on the new attack surface (user-typed search text and persisted
+localStorage values), not a re-audit of the unchanged core.
+
+**Verdict: PASS — 0 Blocking findings, 1 new risk-accepted (RA-S9).**
+
+## New attack surface and how it was checked
+
+### User-typed search text (`filterQuery`)
+
+Every sink of the query was enumerated by grep and inspected:
+
+- **Filtering** (`matchesQuery` / `filterSortProjects`): `String.includes`
+  on lowercased title/name — comparison only, no rendering.
+- **Filter indicator**: user text is interpolated into
+  `filterIndicatorText.textContent` — a property assignment, never HTML.
+  A query of `<img src=x onerror=…>` renders as literal text.
+- **Search input restore**: `searchInput.value = filterQuery` — property
+  assignment on an `<input>`, inert.
+- **Persistence**: `storage.setItem(searchKey, filterQuery)` — browser-local
+  only, namespaced `agent-status::v1::{backend.id}::search`.
+- **Never into a URL/href**: no query-derived string reaches any `href`,
+  `src`, or request path. The app's only external URL remains the v0.2.0
+  badge template (the sole `https://` occurrence in `extension.js`).
+- No `innerHTML`/`outerHTML`/`insertAdjacentHTML`/`document.write`/`eval`/
+  `new Function` anywhere in the file (grep, zero hits).
+
+### Persisted localStorage values (restore path)
+
+Junk storage cannot crash or inject — every restore is validated:
+
+- `filterBucket`: accepted only if `FILTER_VALUES.includes(raw)` (whitelist
+  of `"all"` + bucket ids); anything else → `"all"`.
+- `cardSort`: accepted only if it matches a `CARD_SORT_CHOICES` value;
+  anything else → `DEFAULT_CARD_SORT`.
+- `filterQuery`: accepted only if `typeof === "string"`; used solely as a
+  substring (above).
+- The whole restore is wrapped in try/catch (storage unavailable →
+  defaults).
+- **Conditional "Other" option**: `render()` re-validates — if the Other
+  bucket is empty while `filterBucket === "other"`, it resets to `"all"`,
+  persists, and syncs the select before use (this was the crash the commit
+  message calls out; the guard is in place and tested via the persistence
+  remount test).
+- Change handlers re-validate against the same whitelists before persisting
+  (defence in depth against DOM value tampering).
+- Tested: "filter, search and sort persist per backend and restore on
+  remount" (dispose → remount restores select/input values and indicator).
+
+### No new network surface, no mutations
+
+The filter feature is pure client-side state: `filterSortRows`/
+`filterSortProjects` are pure helpers (no DOM, no state, no I/O — tested for
+input-array non-mutation). Grep confirms still zero `fetch`/XHR/
+WebSocket/EventSource; the request surface is unchanged (same three
+root-relative GETs via `host.agentServer.request`). No new external origins.
+
+### Lifecycle hygiene
+
+- New state (`filterBucket`, `filterQuery`, `cardSort`) lives in the
+  `createController` closure — still zero module-level mutable state.
+- New listeners (status/sort selects, search input, chip toggles, two Clear
+  buttons) are all attached to nodes inside `root`; the existing disposer
+  chain (`disposed` flag, generation bump, `root.replaceChildren()`,
+  style/listener teardown) drops them with the mount. `render()` still
+  starts with `if (disposed) return;`.
+- The v0.1.0 late-response/timer tests and the new remount-persistence test
+  cover the re-mount path. No leaks introduced.
+
+### Regression checks
+
+- `npm test`: **7 files, 145 tests passed** (12 new in `filter-sort.test.js`:
+  pure-helper semantics incl. AND-combination, severity sort, timestamp
+  tiebreak, non-mutation, error/row-less project rules, unassigned-last,
+  plus UI tests for controls, indicator, clear, empty-filter panel, and
+  persistence/restore).
+- `npm audit`: **0 vulnerabilities** (prod and dev).
+- `validate-extension.mjs`: passes. Manifest/package diffs version-only
+  (0.2.0 → 0.3.0); harness diff adds a `filtered` state (dev-only).
+
+## Findings
+
+### Blocking
+
+**None.**
+
+### Risk-accepted (new this pass)
+
+| # | Finding | Evidence | Disposition |
+|---|---|---|---|
+| RA-S9 | User-typed search text is persisted to localStorage unbounded in length and survives across sessions per backend | `persistSearch` (no length cap) | Browser-local, same-origin, namespaced; rendered only via `textContent`/`.value`; worst case is a large string in the user's own profile storage. Accepted; a length cap would be cosmetic hardening |
+
+### Design-level
+
+None. The filter feature introduces no new trust boundaries; RA-S2 (host
+API 1 same-realm trust model) stands unchanged.
+
+## Verdict (v0.3.0)
+
+**PASS.** 0 Blocking. User-typed and persisted values flow only into
+whitelist-validated state, substring comparisons, and inert sinks
+(textContent/`.value`/localStorage) — never into HTML or URLs. The request
+surface is unchanged (GET-only, root-relative, host helper); lifecycle
+hygiene intact; 145 tests green; audit and validator clean.
+
+### Notes for QA / visual-review stages
+
+- Suite is now **145 tests across 7 files** (new `test/filter-sort.test.js`).
+- Harness has a `filtered` state and screenshot 19
+  (`.agents/screenshots/19-filtered-working.png`).
+- Summary chips are now `<button>`s with `aria-pressed` (filter toggles) —
+  visual review should confirm the pressed state is visibly distinct and
+  that chip focus rings still render (they changed tag from `span`).
+- The filter indicator shows user-typed search text in curly quotes —
+  verify it doesn't overflow the bar with long input (layout, not security).
