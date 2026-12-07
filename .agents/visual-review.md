@@ -330,3 +330,110 @@ visual contract; 0 new Blocking findings, 4 new risk-accepted items (RA-10R…RA
 joined by the 9 open risk-accepteds from rounds 0–2. Cumulative: VB-1/VB-2 closed
 (round 1), RA-1…RA-6 + RA-7R…RA-9R + RA-10R…RA-13R risk-accepted. Capture 19 re-shot
 clean.
+
+## Round 4 — v0.4.0 Resume/Auto-recover + v0.5.0 multi-stage workflows, 2026-12-07
+
+Focused pass on commits 6855ff6 (#35 Resume button + Auto-recover toggle) and 19aff7a
+(#36 multi-stage workflow auto-kickoff). Captures 21–29 plus DOM/CSS/pixel audit.
+Vision tool unavailable in this session; all visual judgment via numeric pixel analysis
+(PIL/numpy) + computed-style/DOM audit, per the skill's fallback path.
+
+### Elements reviewed
+
+**Resume (#35):** `.as-resume` button on stopped rows — `min-height:28px`, surface-raised
+bg, `--as-text` text, `--as-border` 1px, 6px radius, `white-space:nowrap`. Pending state:
+`disabled` + `aria-busy` + "Resuming…" label. Failure: silent, 1.5 s per-conversation
+cooldown (extension.js:564 `RESUME_DEBOUNCE_MS`). Auto-recover: header checkbox
+`.as-auto-recover` 16×16, `accent-color: var(--as-primary)`, default off, per-backend
+persistence, ≤5 restarts/tick (`RESUME_MAX_PER_TICK`).
+
+**Workflow (#36):** `.as-wf` section in card body (border-top subtle, padding-top 10px).
+Status line: `.as-wf-progress` (dim, tabular-nums) + `.as-wf-stage-name` (600 weight,
+`--as-text`). Actions: `.as-wf-primary` gold "Start next stage: <title>" (min-height 32,
+radius 8, `--as-on-primary` text, nowrap), `.as-wf-mini` secondary buttons (28px, surface
+bg), `.as-wf-mini.as-danger` (needs-red text) for Remove/Delete. Editor: `.as-wf-editor`
+column gap 8, `.as-wf-stage-row` (surface-raised, subtle border, radius 8), title input
+(`.as-wf-input` 30px) + prompt textarea (`.as-wf-textarea` 52px), per-stage ↑/↓/Remove
+mini buttons with aria-labels. Auto-kickoff toggle per project (default off). Error line
+`.as-wf-error` (needs-red, 12px, overflow-wrap anywhere).
+
+### Acceptance criteria (C1–C10) regression
+
+- **C1/C2 chips**: summary band in captures 21/25/26 shows only scattered AA pixels
+  (≤51 px per band, 1–6 px/row across wide x-ranges) — no tint fills. Needs/stalled
+  chip borders + emoji intact. Round-1 VB-1/VB-2 fixes hold.
+- **C3 tinted rows**: capture 15 shows 130,803 needs-tint + 130,837 stalled-tint px
+  (corrected targets (61,47,54) / (62,53,53)) — both tints present, fills contiguous.
+- **C4 token fidelity**: gold (#C9B974) inventory across captures 21–29: Refresh button
+  (y24–59, ~3,859 px) in every capture; wf-primary gold band (y545–609, x145–327,
+  ~5,119 px) in captures 26/29 only (workflow-active states). Auto-recover checkbox adds
+  15 px gold accent when checked (capture 22) — negligible form-control tint, not a
+  dominant element. No gradients/shadows (`box-shadow|gradient` count still 0).
+- **C5 density**: card `border-radius:12px`, `padding:16px`, chip radius 8px — CSS-
+  confirmed (extension.js `.as-card`). Workflow editor uses 8px gap rhythm, 8px row radius.
+- **C6 phone**: capture 24 (resume-phone 390×2265) — no horizontal overflow. Workflow
+  editor: `.as-wf-stage-line` flex-wrap, inputs `min-width:0`, no fixed-width blocks
+  (grep-verified). `.as-wf-primary` nowrap is a risk for very long user-authored stage
+  titles (see RA-15R).
+- **C7 focus**: global `.agent-status-root :focus-visible` rule (2px solid
+  color-mix(--as-focus 60%, transparent), offset 2px, radius 8px) covers all new
+  interactive elements; no per-element focus overrides found (grep-verified). Captures
+  10–13 (original C7 set) unchanged.
+- **C8 state coverage**: nine §5 states captured (01–09, all present, non-empty).
+  Error panel (05): gold confined to Refresh (y24–59) + Retry (y250–285) — Retry is the
+  single accent ✓. New v0.4/0.5 states: resume (21), auto-recover-on (22), resume-pending
+  (23), resume-phone (24), workflow-editor (25), workflow-active (26), kickoff-pending
+  (27), resume-fail (28), workflow-kickoff-fail (29) — all nine present.
+- **C9 deep links**: `.as-row-title` anchors with `:hover { text-decoration: underline }`
+  + global focus ring. Unchanged.
+- **C10 raw status**: `.as-row-status` monospace, dim text — 3,265 dim px in capture 21.
+  Unchanged.
+
+### Kickoff-pending verification (capture 27)
+
+wf-primary region (y540–615, x140–335): 3,894 disabled-gold px (134,126,88 = gold×0.6
+over surface), 0 full-gold px — pending state correctly renders the button disabled with
+"Starting stage…" label. Refresh stays full-gold (3,859 px) — not disabled during kickoff.
+
+### Contrast computations (WCAG 2.x)
+
+| Element | Foreground | Background | Ratio | AA 4.5:1 | Note |
+|---|---|---|---|---|---|
+| wf-primary text | #0B0E14 | #C9B974 gold | 9.82 | pass | |
+| wf-primary disabled | 0.6-comp | 0.6-comp | 2.76 | exempt | disabled control |
+| wf-error text | #E76A5E | surface | 4.83 | pass | |
+| wf-progress/note/hint | dim #7E8A9E | surface | 4.39 | marginal | standing token (RA-8R/RA-12R pattern) |
+| wf-stage-name | text-sec | surface-raised | 11.54 | pass | |
+| wf-edit text | text | surface-raised | 11.54 | pass | |
+| wf-mini text | text-sec | surface | 13.63 | pass | |
+| wf-mini danger | #E76A5E | surface | 4.83 | pass | |
+| wf-mini disabled | 0.5-comp | surface | 4.54 | pass | |
+| wf-mini danger disabled | 0.5-comp | surface | 2.19 | exempt | disabled control |
+| resume text | text | surface-raised | 11.54 | pass | |
+| resume disabled | 0.6-comp | surface-raised | 5.24 | pass | |
+| auto-recover label | muted #A3B0C4 | surface | 6.98 | pass | |
+| borders (wf-edit/mini/resume) | #4B5468 | surface | 2.02 | n/a | UI boundary, standing token (RA-10R pattern) |
+
+### Round-4 findings
+
+| # | Screen | Finding | Evidence | Class |
+|---|---|---|---|---|
+| RA-14R | 26, 29, CSS | wf-primary "Start next stage" is a second gold element (`--as-primary` #C9B974) alongside Refresh. DESIGN.md §Restraint says "One dominant action (Refresh, host gold primary) per page." The workflow primary is card-scoped (one per card, inside `.as-wf-actions`), not a page-level CTA, so the intent of the rule (avoid competing page-level actions) is preserved. design.md C4 predates v0.5.0 and was not amended. | gold band inventory (captures 26/29); DESIGN.md line 19; `--as-primary` token. | risk-accepted (design evolution; DESIGN.md should note card-scoped accents) |
+| RA-15R | 24, CSS | `.as-wf-primary` has `white-space:nowrap`; a very long user-authored stage title could exceed the 390px card content width (~342px). Mitigation: parent `.as-wf-actions` is flex-wrap so the card won't overflow horizontally; stage titles are user-authored and typically short ("Research", "Build"). | CSS `.as-wf-primary` nowrap; flex-wrap parent. | risk-accepted |
+| RA-16R | 27, computed | Disabled wf-primary text contrast 2.76:1 (gold×0.6 over surface). WCAG 1.4.3 exempts inactive/disabled controls; the pending state is transient (<2 s) and the button is `aria-busy` + disabled. | computed ratio; WCAG disabled exemption. | risk-accepted |
+| RA-17R | 25, computed | Disabled `.as-wf-mini.as-danger` (Remove/Delete workflow) text 2.19:1 at opacity 0.5. Same disabled exemption. Remove/Delete are only disabled when the workflow is empty/complete — a rare transient state. | computed ratio; disabled exemption. | risk-accepted |
+| RA-18R | 25, 26, computed | `.as-wf-progress` / `.as-wf-note` / `.as-wf-hint` use `--as-text-dim` (#7E8A9E) at 4.39:1 on surface — marginally under AA 4.5:1 for 12px text. Identical to RA-8R (last-active line) and RA-12R (search placeholder): the dim token is the standing design-system value used at 10+ sites; these are secondary hint/progress lines, not primary content. | computed ratio; token usage grep. | risk-accepted (standing token) |
+| RA-19R | 25, computed | `.as-wf-edit` / `.as-wf-mini` / `.as-resume` borders use `--as-border` (#4B5468) at 2.02:1 against surface — under WCAG 1.4.11's 3:1 for UI-component boundaries. Same standing border token as RA-10R (filter controls); each control carries a ≥28px hit area and the global focus ring. | computed ratio; token grep. | risk-accepted (standing token) |
+| RA-20R | 21, 25, CSS | `.as-resume` / `.as-wf-edit` / `.as-wf-mini` are 28px min-height — under the 36px control height used by header controls (Refresh, poll select). WCAG 2.5.8 AA minimum (24px) is met. Same 28px inline-secondary pattern as RA-11R (Clear button). | CSS min-height; WCAG 2.5.8. | risk-accepted (standing pattern) |
+| RA-21R | 22, pixel | Auto-recover checkbox `accent-color: var(--as-primary)` adds 15 gold px when checked (capture 22, x928–1148 region). Negligible form-control tint, not a dominant element; consistent with the host's accent. | pixel count (15 px); capture 22. | risk-accepted |
+
+### Round-4 verdict
+
+**PASS.** The v0.4.0 Resume/Auto-recover and v0.5.0 multi-stage workflow surfaces meet
+the standing visual contract; 0 new Blocking findings, 8 new risk-accepted items
+(RA-14R…RA-21R). C1–C10 regressions all verified (chips untinted, tints present, gold
+confined to Refresh + card-scoped wf-primary, density/phone/focus/states/deep-links/
+raw-status intact). Kickoff-pending disabled state verified pixel-wise. Cumulative:
+VB-1/VB-2 closed (round 1), RA-1…RA-6 + RA-7R…RA-9R + RA-10R…RA-13R + RA-14R…RA-21R
+risk-accepted. Capture gap: no vision-capable model in this session — all judgment via
+numeric pixel/DOM/computed-style analysis (documented per skill fallback path).
