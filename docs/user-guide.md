@@ -16,9 +16,26 @@ stopped, or answered from this page.
   The Needs you and Stalled chips are tinted when their count is above zero,
   so problems are visible without reading.
 - **One card per project** (plus an "Unassigned" card in fallback mode for
-  conversations with no `project` tag). Each card shows the project name, an
-  expand/collapse toggle, and per-bucket count chips. Expanding a card lists
-  its conversations:
+  conversations with no `project` tag). Each card's header shows the project
+  name, an expand/collapse toggle, and per-bucket count chips, plus three
+  at-a-glance elements:
+  - **Last active** — "Last active: 5m ago" (hover for the full timestamp),
+    or "No activity" when the project has no conversations with a valid
+    activity time. Derived from the most recent activity across the project's
+    coordinator and members.
+  - **GitHub repo badge** — when the project's agents have opened pull
+    requests, a `<owner>/<repo> ↗` badge deep-links to that repository's
+    GitHub issues page (new tab; clicking it does not toggle the card). The
+    repo is **derived from the pull-request data on the conversation rows** —
+    the local API has no repo field — so the badge is hidden until at least
+    one well-formed PR exists, and a project spanning two repositories shows
+    only the first one found.
+  - **Agent progress bar** — the settled share of the project's conversations
+    (resolved + idle), with screen-reader progressbar semantics. **This
+    reflects agent states, not GitHub issues** — the local API has no issue
+    data, so this is not an issue burndown. Hidden for empty or failed cards.
+
+  Expanding a card lists its conversations:
   - **Title** — a deep link; clicking opens that conversation in Canvas.
   - **Bucket chip** — the conversation's bucket (emoji + label).
   - **Raw execution status** — the server's own status string, verbatim
@@ -28,6 +45,9 @@ stopped, or answered from this page.
     question, the question is shown on the row (capped at 200 characters).
   - **Coordinator badge** — the project's coordinator conversation is flagged
     (projects mode only; see [Modes](#two-data-modes-projects-vs-fallback)).
+
+![Card close-up: last-active line, GitHub repo badge, and agent progress bar](images/18-card-closeup.png)
+
 - **Header** — the last-updated timestamp ("Updated 14:03:22 · every 15s"),
   a **Refresh now** button, and the refresh-interval selector.
 - **Footer** — last update time and the active data mode (`projects API` or

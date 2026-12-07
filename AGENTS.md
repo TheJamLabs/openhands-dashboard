@@ -39,8 +39,8 @@ Dev deps only: vitest + jsdom (`npm test`).
 - Serve repo root on a port (e.g. `python3 -m http.server 8077`) for the harness.
 
 ## Pipeline state
-`.agents/pipeline.md` is the ledger. Coder done (incl. VB-1/VB-2 fix-pass 353c8d8);
-QA 99→101 tests green; security clean (RA-S1 fixed, vitest 5.1.2); visual-review PASS
-post-fix; devops done (CI + vendored validator, .agents/ops.md); documentation done
-2026-12-06 (docs/user-guide.md, install.md, runbook.md, limitations.md + docs/images/,
-README screenshot + docs map, commits df2e0e6/e59d121). Next: hindsight, reporter.
+`.agents/pipeline.md` is the ledger. Initial delivery complete (coder/QA/security/
+visual/devops/documentation/hindsight/reporter). Post-delivery feedback round v0.2.0:
+coder (#32 last-activity + #33 repo badge & agent progress bar, 101→119 tests),
+QA 120 green, security PASS, visual PASS (RA-7R..RA-9R), docs updated for the three
+new card elements (RA-Q18 closed). Suite is now 120 tests; version 0.2.0.
