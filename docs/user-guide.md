@@ -189,6 +189,54 @@ on the next refresh. The app never resumes anything by itself:
   first. It never touches coordinators or conversations that are already
   running.
 
+## Multi-stage workflows
+
+Each project can carry a **workflow**: an ordered list of stages, each with a
+title and a prompt/instruction. When the conversation running the current
+stage finishes and resolves, the app can advance to the next stage and start
+it by creating a new conversation that carries the stage's prompt.
+
+### Setting one up
+
+Open a project card and press **Set up workflow**. Add stages, edit their
+title and prompt, reorder with the up/down buttons, and remove stages you no
+longer need. **Done** closes the editor. The auto-kickoff checkbox lives in
+the same section.
+
+### Advancing stages
+
+- **Auto-kickoff (off by default, per project):** when the conversation
+  assigned to the current stage reaches the Resolved bucket (finished +
+  resolved), the next refresh advances the stage and — if auto-kickoff is on —
+  starts the next one automatically.
+- **Manual:** with auto-kickoff off, the card shows a **Start next stage:
+  <name>** button and a **Mark stage done** button. Use the button to start
+  the next stage's conversation, or mark done to advance without starting
+  anything.
+
+### Guardrails
+
+- Exactly one kickoff per stage transition; a stage that already has a
+  conversation is never re-kicked-off.
+- At most 2 automatic kickoffs per refresh sweep; a failed kickoff backs off
+  for 5 seconds per project and shows an inline error — the board itself is
+  unaffected.
+- While a kickoff is in flight the button shows a transient
+  **Starting stage…** state.
+
+### Honest limitations
+
+- **Definitions live in this browser's localStorage**, keyed per backend.
+  They are not synced across browsers, devices, or profiles, and clearing
+  site data deletes them.
+- **Kickoff only happens while the page is open.** The app is a mounted
+  extension, not a background service; a resolved stage is only detected on
+  the next refresh while the dashboard is open (or when you reopen the tab).
+- **The new conversation lands in Unassigned.** The agent-server only lets a
+  project's coordinator add members, and this app never mutates membership;
+  the stage context rides in the prompt text instead. Assign it to the
+  project in Canvas if you need it counted there.
+
 ## What the app reads
 
 From each conversation it reads the execution status and up to five tag keys:

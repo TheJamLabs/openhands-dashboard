@@ -244,6 +244,46 @@ const STYLES = `
 /* auto-recover toggle (#35) */
 .as-auto-recover { width: 16px; height: 16px; accent-color: var(--as-primary); cursor: pointer; }
 
+/* multi-stage workflows (#36) */
+.as-wf { margin-top: 12px; border-top: 1px solid var(--as-border-subtle); padding-top: 10px; }
+.as-wf-status { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; font-size: 13px; color: var(--as-text-secondary); }
+.as-wf-stage-name { font-weight: 600; color: var(--as-text); }
+.as-wf-progress { font-size: 12px; color: var(--as-text-dim); font-variant-numeric: tabular-nums; }
+.as-wf-note { font-size: 12px; color: var(--as-text-dim); }
+.as-wf-error { font-size: 12px; color: var(--as-bucket-needs); overflow-wrap: anywhere; }
+.as-wf-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.as-wf-primary {
+  min-height: 32px; padding: 0 12px; border: 1px solid transparent; border-radius: 8px;
+  background: var(--as-primary); color: var(--as-on-primary); font: inherit; font-size: 13px;
+  font-weight: 600; cursor: pointer; white-space: nowrap;
+}
+.as-wf-primary:disabled { opacity: 0.6; cursor: not-allowed; }
+.as-wf-toggle-label { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--as-text-muted); }
+.as-wf-auto { width: 16px; height: 16px; accent-color: var(--as-primary); cursor: pointer; }
+.as-wf-edit {
+  min-height: 28px; padding: 0 10px; border: 1px solid var(--as-border); border-radius: 6px;
+  background: var(--as-surface-raised); color: var(--as-text); font: inherit; font-size: 12px;
+  cursor: pointer; margin-left: auto;
+}
+.as-wf-editor { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.as-wf-stage-row { display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px solid var(--as-border-subtle); border-radius: 8px; background: var(--as-surface-raised); }
+.as-wf-stage-line { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.as-wf-input, .as-wf-textarea {
+  border: 1px solid var(--as-border); border-radius: 6px; background: var(--as-surface);
+  color: var(--as-text); font: inherit; font-size: 13px; padding: 4px 8px;
+}
+.as-wf-input { flex: 1 1 10rem; min-width: 0; min-height: 30px; }
+.as-wf-textarea { width: 100%; min-height: 52px; resize: vertical; }
+.as-wf-input::placeholder, .as-wf-textarea::placeholder { color: var(--as-text-dim); }
+.as-wf-mini {
+  min-height: 28px; padding: 0 8px; border: 1px solid var(--as-border); border-radius: 6px;
+  background: var(--as-surface); color: var(--as-text-secondary); font: inherit; font-size: 12px; cursor: pointer;
+}
+.as-wf-mini:disabled { opacity: 0.5; cursor: not-allowed; }
+.as-wf-mini.as-danger { color: var(--as-bucket-needs); }
+.as-wf-editor-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.as-wf-hint { font-size: 12px; color: var(--as-text-dim); margin: 0; }
+
 /* error / empty / skeleton */
 .as-panel {
   border: 1px solid color-mix(in srgb, var(--as-danger) 40%, transparent); border-radius: 12px;
@@ -532,6 +572,140 @@ async function requestResume(host, conversationId) {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Multi-stage workflows (#36) — stage CRUD, transitions, kickoff
+// ---------------------------------------------------------------------------
+
+// Storage: one JSON object per project per backend, key
+// `${STORAGE_PREFIX}${backendId}::workflow::<projectId>`, shape
+// { stages: [{id, title, prompt}], current: number, autoKickoff: boolean }.
+// The auto-kickoff toggle is persisted inside the same object so a project's
+// whole workflow state lives under one key.
+
+// Kickoff creation endpoint (evidence: agent-server 1.66.0, installed at
+// /usr/local/lib/python3.13/site-packages/openhands/agent_server):
+//   conversation_router.py line 336: @conversation_router.post("") on the
+//   APIRouter(prefix="/conversations") → POST /api/conversations, body
+//   StartConversationRequest (openhands/sdk/conversation/request.py:438),
+//   201 on create. `workspace` (LocalWorkspace {kind, working_dir}) is
+//   REQUIRED; `initial_message` is a SendMessageRequest
+//   {role:"user", content:[{type:"text",text}], run:true} which auto-runs.
+//   An agent source is REQUIRED too (launch.py:164 "The start request has no
+//   agent source" → 422): the app sends `agent_profile_id` resolved from
+//   GET /api/agent-profiles → active_agent_profile_id (agent_profiles_router
+//   guarantees some profile is always active, seeding "default" from the
+//   server's own settings — the same resolution the UI's New conversation
+//   uses). The profile carries the server-side LLM key, so no secret ever
+//   passes through this app.
+// CAVEAT (project_service.py:616/785, conversation_router.py:176): a project
+// member conversation can ONLY be started by the project's coordinator
+// server-side — a client POST with a `project` tag naming a live project is
+// refused with 422 ("_refuse_project_member"). There is no client-reachable
+// endpoint to add a member. Kickoff conversations are therefore created
+// WITHOUT the project tag: they land in Unassigned, not on the project card.
+// The kickoff prompt tells the new agent which project/stage it continues.
+
+const KICKOFF_MAX_PER_TICK = 2; // guardrail: bounded fan-out per refresh sweep
+const KICKOFF_DEBOUNCE_MS = 5000; // per-project back-off after a failed kickoff
+
+function isStage(value) {
+  return (
+    isPlainObject(value) &&
+    typeof value.id === "string" &&
+    value.id.length > 0 &&
+    typeof value.title === "string" &&
+    typeof value.prompt === "string"
+  );
+}
+
+/** Parse a persisted workflow blob tolerantly; null when unusable. */
+function parseWorkflow(raw) {
+  if (typeof raw !== "string" || !raw) return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!isPlainObject(parsed) || !Array.isArray(parsed.stages)) return null;
+  const stages = parsed.stages.filter(isStage);
+  if (stages.length !== parsed.stages.length) return null; // reject partial junk
+  const current =
+    Number.isInteger(parsed.current) && parsed.current >= 0 && parsed.current < stages.length
+      ? parsed.current
+      : 0;
+  return {
+    stages,
+    current,
+    autoKickoff: parsed.autoKickoff === true,
+    currentConversationId:
+      typeof parsed.currentConversationId === "string" ? parsed.currentConversationId : null,
+  };
+}
+
+function serializeWorkflow(workflow) {
+  return JSON.stringify({
+    stages: workflow.stages,
+    current: workflow.current,
+    autoKickoff: workflow.autoKickoff,
+    currentConversationId: workflow.currentConversationId ?? null,
+  });
+}
+
+function newStageId() {
+  return `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/**
+ * The stage that is "done" for auto-advance: finished AND resolved (the
+ * classifier's Resolved bucket). Pure so tests can drive it directly.
+ */
+function stageComplete(row) {
+  return !!row && row.bucket === "resolved";
+}
+
+/**
+ * Kickoff body for a stage. Root-relative, minimal viable StartConversation-
+ * Request: required workspace + agent profile + an initial message that
+ * auto-runs. No project tag — see the caveat above; the stage context rides
+ * in the prompt text.
+ */
+function buildKickoffBody({ projectName, stage, agentProfileId }) {
+  const text = [
+    `You are continuing the multi-stage workflow for project "${projectName}", stage: ${stage.title}.`,
+    "",
+    stage.prompt,
+  ].join("\n");
+  const body = {
+    workspace: { kind: "LocalWorkspace", working_dir: "workspace/conversations" },
+    initial_message: {
+      role: "user",
+      content: [{ type: "text", text }],
+      run: true,
+    },
+  };
+  if (agentProfileId) body.agent_profile_id = agentProfileId;
+  return body;
+}
+
+async function requestKickoff(host, body) {
+  return host.agentServer.request({ method: "POST", path: "/api/conversations", body });
+}
+
+/**
+ * Resolve the server's active Agent Profile id (GET /api/agent-profiles).
+ * Cached per controller mount; null when the endpoint is unavailable (the
+ * kickoff then goes out without a profile and the server refuses it with a
+ * visible 422 — an honest failure, not a silent one).
+ */
+async function resolveAgentProfileId(host) {
+  const body = await requestJson(host, "/api/agent-profiles");
+  const id = isPlainObject(body) && typeof body.active_agent_profile_id === "string"
+    ? body.active_agent_profile_id
+    : null;
+  return id;
+}
+
 async function fetchProjectsMode(host, projectsRaw) {
   const projects = (pickArray(projectsRaw, ["projects", "items"]) ?? [])
     .map(normalizeProject)
@@ -777,6 +951,67 @@ function createController(host, root, storage) {
   const resumeInFlight = new Set(); // conversation ids with a pending POST
   const resumeCooldown = new Map(); // conversation id → epoch ms until retry allowed
 
+  // Multi-stage workflows (#36): per-project definitions + stage tracking,
+  // persisted under `${backendId}::workflow::<projectId>`. Kickoff guardrails
+  // mirror the auto-recover machinery: one in-flight POST per project, a
+  // per-project failure back-off, and a hard cap per refresh sweep.
+  const workflowPrefix = `${STORAGE_PREFIX}${backendId}::workflow::`;
+  const workflows = new Map(); // projectId → { stages, current, autoKickoff }
+  const kickoffInFlight = new Set(); // projectIds with a pending POST
+  const kickoffCooldown = new Map(); // projectId → epoch ms until retry allowed
+  const kickoffErrors = new Map(); // projectId → last error message (visible in UI)
+  const wfEditorOpen = new Set(); // projectIds with the editor expanded
+  let kickoffTick = 0; // guardrail counter, reset each refresh sweep
+  let agentProfileId; // cached active Agent Profile id (undefined = not yet tried)
+
+  function workflowKey(projectId) {
+    return `${workflowPrefix}${projectId}`;
+  }
+
+  function readWorkflow(projectId) {
+    if (workflows.has(projectId)) return workflows.get(projectId);
+    let parsed = null;
+    try {
+      parsed = parseWorkflow(storage.getItem(workflowKey(projectId)));
+    } catch {
+      parsed = null; // storage unavailable
+    }
+    if (parsed) {
+      // `currentConversationId` may be absent on blobs written before the
+      // field existed; normalize to null.
+      if (typeof parsed.currentConversationId !== "string") {
+        parsed.currentConversationId = null;
+      }
+      workflows.set(projectId, parsed);
+    }
+    return parsed;
+  }
+
+  function persistWorkflow(projectId, draft) {
+    const workflow = draft ?? workflows.get(projectId);
+    if (!workflow) return;
+    // Cache the draft while its editor is open so the next render reads the
+    // mutated definition back instead of re-seeding an empty one.
+    // Keep the cache in step with what was written so the next render
+    // reads the mutated definition back (the editor mutates a draft that
+    // may not be cached yet).
+    workflows.set(projectId, workflow);
+    try {
+      storage.setItem(workflowKey(projectId), serializeWorkflow(workflow));
+    } catch {
+      // persistence is best-effort
+    }
+  }
+
+  function deleteWorkflow(projectId) {
+    workflows.delete(projectId);
+    try {
+      storage.removeItem(workflowKey(projectId));
+    } catch {
+      // best-effort
+    }
+  }
+
   // Filter/sort state (#34), namespaced per backend like the poll choice.
   let filterBucket = "all";
   let filterQuery = "";
@@ -887,6 +1122,146 @@ function createController(host, root, storage) {
       if (Date.now() < (resumeCooldown.get(row.id) ?? 0)) continue;
       started += 1;
       resumeConversation(row, { auto: true });
+    }
+  }
+
+  // Multi-stage workflows (#36) — controller-side operations.
+
+  /**
+   * The conversation assigned to the project's current stage. Searched
+   * across the WHOLE board (not just the project's rows): kickoff-created
+   * conversations carry no project tag (server caveat) and land in
+   * Unassigned, yet they still represent the stage. Null until assigned or
+   * when the assigned conversation disappeared from the board.
+   */
+  function stageConversation(projectId) {
+    const workflow = readWorkflow(projectId);
+    if (!workflow || workflow.stages.length === 0) return null;
+    const convId = workflow.currentConversationId;
+    if (!convId) return null;
+    if (!snapshot) return null;
+    return allRowsOf(snapshot).find((row) => row.id === convId) ?? null;
+  }
+
+  /**
+   * Advance to the next stage: persist the new index, clear the assigned
+   * conversation, and (auto mode) kick off the next stage's conversation.
+   * Returns the advanced workflow, or null when there was nothing to advance.
+   */
+  function advanceStage(projectId, projectName) {
+    const workflow = readWorkflow(projectId);
+    if (!workflow || workflow.stages.length === 0) return null;
+    if (workflow.current >= workflow.stages.length - 1) {
+      // Last stage finished: the workflow is complete. Keep the definition
+      // (stages stay editable) but mark it done via current = length.
+      workflow.current = workflow.stages.length;
+      workflow.currentConversationId = null;
+      persistWorkflow(projectId);
+      render();
+      return workflow;
+    }
+    workflow.current += 1;
+    workflow.currentConversationId = null;
+    persistWorkflow(projectId);
+    if (workflow.autoKickoff) {
+      startStageKickoff(projectId, projectName, { auto: true });
+    }
+    render();
+    return workflow;
+  }
+
+  /**
+   * Create the next stage's conversation via POST /api/conversations.
+   * Guardrails: one in-flight POST per project, per-project failure back-off,
+   * cap per refresh sweep on the auto path. Exactly-once per transition: the
+   * stage index only advances once, and `kickoffInFlight` blocks a second
+   * POST for the same stage while one is pending; after success the stage's
+   * conversation is recorded as `currentConversationId` so the stage is never
+   * re-kicked-off.
+   */
+  async function startStageKickoff(projectId, projectName, { auto = false } = {}) {
+    if (disposed) return;
+    const workflow = readWorkflow(projectId);
+    if (!workflow || workflow.stages.length === 0) return;
+    const stage = workflow.stages[workflow.current];
+    if (!stage) return;
+    if (auto) {
+      if (!workflow.autoKickoff) return;
+      if (kickoffTick >= KICKOFF_MAX_PER_TICK) return;
+    }
+    if (kickoffInFlight.has(projectId)) return;
+    if (Date.now() < (kickoffCooldown.get(projectId) ?? 0)) return;
+    const gen = generation;
+    kickoffInFlight.add(projectId);
+    kickoffErrors.delete(projectId);
+    if (auto) kickoffTick += 1;
+    render(); // reflect the transient "Starting stage…" state
+    try {
+      if (agentProfileId === undefined) {
+        try {
+          agentProfileId = await resolveAgentProfileId(host);
+        } catch {
+          agentProfileId = null; // send without a profile; the server's 422 surfaces
+        }
+      }
+      if (disposed || gen !== generation) return; // late profile response
+      const body = buildKickoffBody({ projectName, stage, agentProfileId });
+      const info = await requestKickoff(host, body);
+      if (disposed || gen !== generation) return; // late response after remount
+      const fresh = readWorkflow(projectId);
+      if (fresh && fresh.stages[workflow.current] === stage) {
+        const createdId = isPlainObject(info) && typeof info.id === "string" ? info.id : null;
+        fresh.currentConversationId = createdId;
+        persistWorkflow(projectId);
+      }
+      kickoffErrors.delete(projectId);
+    } catch (error) {
+      if (!disposed && gen === generation) {
+        kickoffCooldown.set(projectId, Date.now() + KICKOFF_DEBOUNCE_MS);
+        const detail =
+          error && error.body && typeof error.body.detail === "string"
+            ? error.body.detail
+            : error instanceof Error
+              ? error.message
+              : "request failed";
+        kickoffErrors.set(projectId, detail);
+      }
+    } finally {
+      kickoffInFlight.delete(projectId);
+      if (!disposed && gen === generation) render();
+    }
+  }
+
+  /**
+   * Auto-kickoff sweep: called after every successful refresh. For each
+   * project with a workflow whose current stage's assigned conversation is
+   * Resolved (finished + resolved), advance and — when auto-kickoff is on —
+   * start the next stage. Bounded by KICKOFF_MAX_PER_TICK per sweep.
+   */
+  function workflowSweep() {
+    if (disposed || !snapshot) return;
+    // Do NOT short-circuit on `workflows.size === 0`: the Map is populated
+    // lazily by readWorkflow, and on the first refresh after mount nothing
+    // has read the stored definitions yet. readWorkflow(project.id) below
+    // loads each project's blob from storage on demand.
+    kickoffTick = 0;
+    const projects = [...snapshot.projects];
+    if (snapshot.unassigned.length > 0) {
+      projects.push({
+        id: "unassigned",
+        name: "Unassigned",
+        members: snapshot.unassigned,
+        coordinator: null,
+      });
+    }
+    for (const project of projects) {
+      const workflow = readWorkflow(project.id);
+      if (!workflow || workflow.stages.length === 0) continue;
+      if (workflow.current >= workflow.stages.length) continue; // complete
+      if (!workflow.autoKickoff) continue; // manual mode: button only
+      const conv = stageConversation(project.id);
+      if (!conv || !stageComplete(conv)) continue;
+      advanceStage(project.id, project.name);
     }
   }
 
@@ -1115,10 +1490,34 @@ function createController(host, root, storage) {
     dom.content = cards;
   }
 
-  function renderRow(row) {
+  function renderRow(row, projectId) {
     const rowEl = el("div", "as-row");
     if (row.bucket === "needs_you") rowEl.classList.add("as-tinted-needs");
     if (row.bucket === "stalled") rowEl.classList.add("as-tinted-stalled");
+
+    // Multi-stage workflows (#36): when this project has a workflow and the
+    // row is not yet assigned to the current stage, a small "Set as stage"
+    // button assigns it (the stage's conversation). Assignment is a local
+    // state change only — no server write.
+    const wf = projectId ? readWorkflow(projectId) : null;
+    if (
+      wf &&
+      wf.stages.length > 0 &&
+      wf.current < wf.stages.length &&
+      wf.currentConversationId !== row.id
+    ) {
+      const assignButton = el("button", "as-wf-mini", "Set as stage");
+      assignButton.type = "button";
+      assignButton.setAttribute("aria-label", `Assign conversation ${row.title} to stage ${wf.current + 1}`);
+      assignButton.title = "Mark this conversation as running the current workflow stage";
+      assignButton.addEventListener("click", (event) => {
+        event.stopPropagation();
+        wf.currentConversationId = row.id;
+        persistWorkflow(projectId);
+        render();
+      });
+      rowEl.append(assignButton);
+    }
 
     const link = el("a", "as-row-title", row.title);
     link.href = `/conversations/${encodeURIComponent(row.id)}`;
@@ -1264,20 +1663,304 @@ function createController(host, root, storage) {
     });
 
     if (project.error) {
-      const errorRow = el("p", "as-card-error", `Could not load this project (${project.error}) — will retry on next refresh.`);
-      body.append(errorRow);
+      body.append(el("p", "as-card-error", `Could not load this project (${project.error}) — will retry on next refresh.`));
     } else if (rows.length === 0) {
       body.append(el("p", "as-card-error", "No conversations in this project."));
     } else if (filterActive && shownRows.length === 0) {
       body.append(el("p", "as-card-error", "No conversations match the current filter."));
     } else {
-      for (const row of shownRows) body.append(renderRow(row));
+      for (const row of shownRows) body.append(renderRow(row, project.id));
     }
 
+    // #36: the workflow section lives INSIDE the collapsible body so it
+    // survives re-renders (render() rebuilds cards from scratch).
     card.append(toggle);
     if (bar) card.append(bar);
     card.append(body);
+    body.append(renderWorkflow(project, rows));
     return card;
+  }
+
+  // Multi-stage workflows (#36): the per-project section below the rows.
+  // Shows current stage, progress, the auto-kickoff toggle, a manual
+  // "Start next stage" button, and a compact editor. Mounted-only: nothing
+  // runs while this page is closed.
+  function renderWorkflow(project, rows) {
+    const workflow = readWorkflow(project.id);
+    const section = el("div", "as-wf");
+
+    if (!workflow) {
+      const editButton = el("button", "as-wf-edit", "Set up workflow");
+      editButton.type = "button";
+      editButton.addEventListener("click", () => {
+        if (wfEditorOpen.has(project.id)) {
+          wfEditorOpen.delete(project.id);
+          // Closing an empty draft discards it; a non-empty one stays.
+          const cached = workflows.get(project.id);
+          if (cached && cached.stages.length === 0) deleteWorkflow(project.id);
+        } else {
+          wfEditorOpen.add(project.id);
+        }
+        render();
+      });
+      section.append(editButton);
+      if (wfEditorOpen.has(project.id)) {
+        // The draft is cached immediately so editor mutations survive the
+        // full rebuild; the section only flips to the existing-workflow
+        // branch once stages exist.
+        const draft = readWorkflow(project.id) ?? {
+          stages: [],
+          current: 0,
+          autoKickoff: false,
+          currentConversationId: null,
+        };
+        if (!workflows.has(project.id)) workflows.set(project.id, draft);
+        section.append(renderWorkflowEditor(project, draft, true));
+      }
+      return section;
+    }
+
+    const total = workflow.stages.length;
+    const complete = workflow.current >= total;
+    // While the setup editor is open the section always renders the editor
+    // (with Done), even once a draft has stages — otherwise the first Add
+    // would flip the card into the existing-workflow view mid-setup.
+    if (wfEditorOpen.has(project.id)) {
+      const editButton = el("button", "as-wf-edit", "Set up workflow");
+      editButton.type = "button";
+      editButton.addEventListener("click", () => {
+        wfEditorOpen.delete(project.id);
+        if (workflow.stages.length === 0) deleteWorkflow(project.id);
+        render();
+      });
+      section.append(editButton);
+      section.append(renderWorkflowEditor(project, workflow, true));
+      return section;
+    }
+    const statusLine = el("div", "as-wf-status");
+    if (total === 0) {
+      statusLine.append(el("span", "as-wf-note", "Workflow defined but empty — add a stage."));
+    } else if (complete) {
+      statusLine.append(el("span", "as-wf-stage-name", "Workflow complete"));
+      statusLine.append(el("span", "as-wf-progress", `${total}/${total} stages`));
+    } else {
+      const stage = workflow.stages[workflow.current];
+      statusLine.append(el("span", "as-wf-progress", `Stage ${workflow.current + 1}/${total}:`));
+      statusLine.append(el("span", "as-wf-stage-name", stage.title));
+      const conv = stageConversation(project.id);
+      if (conv) {
+        statusLine.append(
+          el("span", "as-wf-note", `Running: ${conv.title}${stageComplete(conv) ? " (resolved)" : ""}`),
+        );
+      } else if (workflow.currentConversationId) {
+        statusLine.append(el("span", "as-wf-note", "Stage conversation not on this board"));
+      } else {
+        statusLine.append(el("span", "as-wf-note", "No conversation assigned to this stage"));
+      }
+    }
+    section.append(statusLine);
+
+    const errorText = kickoffErrors.get(project.id);
+    if (errorText) {
+      section.append(el("p", "as-wf-error", `Stage kickoff failed: ${errorText}`));
+    }
+
+    const actions = el("div", "as-wf-actions");
+    const pending = kickoffInFlight.has(project.id);
+    const nextStage = !complete && total > 0 ? workflow.stages[workflow.current] : null;
+    // The stage's conversation is already assigned: the stage is under way,
+    // so no start button — the user marks it done (manual) or the sweep
+    // advances it (auto). A pending kickoff keeps the button visible in its
+    // disabled "Starting stage…" state so the transient action is visible.
+    const stageUnderWay = !!workflow.currentConversationId && !pending;
+
+    if (nextStage && !stageUnderWay) {
+      const startButton = el(
+        "button",
+        "as-wf-primary",
+        pending ? "Starting stage…" : `Start next stage: ${nextStage.title}`,
+      );
+      startButton.type = "button";
+      startButton.disabled = pending;
+      startButton.setAttribute("aria-busy", String(pending));
+      startButton.title =
+        "Creates a new conversation carrying this stage's prompt. It lands in Unassigned — the server only lets a project's coordinator add members.";
+      startButton.addEventListener("click", () => {
+        startStageKickoff(project.id, project.name);
+      });
+      actions.append(startButton);
+    }
+    if (nextStage && !workflow.autoKickoff) {
+      const markButton = el("button", "as-wf-mini", "Mark stage done");
+      markButton.type = "button";
+      markButton.title = "Advance to the next stage without starting a conversation";
+      markButton.addEventListener("click", () => {
+        advanceStage(project.id, project.name);
+      });
+      actions.append(markButton);
+    }
+
+    // Auto-kickoff toggle: per project, default off, persisted with the
+    // workflow. When on, a resolved stage conversation auto-advances on
+    // refresh; when off, the button above is the only path.
+    const autoLabel = el("label", "as-wf-toggle-label", "Auto-kickoff");
+    const autoCheckbox = el("input", "as-wf-auto");
+    autoCheckbox.type = "checkbox";
+    autoCheckbox.checked = workflow.autoKickoff;
+    autoCheckbox.setAttribute("aria-label", `Auto-kickoff next stage for ${project.name}`);
+    autoCheckbox.title =
+      "When the current stage's conversation is resolved, automatically start the next stage. Only while this page is open.";
+    autoCheckbox.addEventListener("change", () => {
+      workflow.autoKickoff = autoCheckbox.checked;
+      persistWorkflow(project.id);
+      render();
+    });
+    autoLabel.append(autoCheckbox);
+    actions.append(autoLabel);
+
+    const editButton = el("button", "as-wf-edit", "Edit workflow");
+    editButton.type = "button";
+    editButton.addEventListener("click", () => {
+      if (wfEditorOpen.has(project.id)) wfEditorOpen.delete(project.id);
+      else wfEditorOpen.add(project.id);
+      render();
+    });
+    actions.append(editButton);
+    section.append(actions);
+
+    if (wfEditorOpen.has(project.id)) {
+      section.append(renderWorkflowEditor(project, workflow, false));
+    }
+    return section;
+  }
+
+  // The compact editor: one row per stage (title + prompt inputs, up/down/
+  // remove), plus add/delete actions. Edits persist immediately on change,
+  // so no save button is needed.
+  function renderWorkflowEditor(project, workflow, isNew) {
+    const editor = el("div", "as-wf-editor");
+    editor.append(
+      el("p", "as-wf-hint", "Stages run in order. Stored in this browser only, per backend."),
+    );
+
+    workflow.stages.forEach((stage, index) => {
+      const row = el("div", "as-wf-stage-row");
+      const line = el("div", "as-wf-stage-line");
+
+      const titleInput = el("input", "as-wf-input");
+      titleInput.type = "text";
+      titleInput.value = stage.title;
+      titleInput.placeholder = "Stage title";
+      titleInput.setAttribute("aria-label", `Stage ${index + 1} title`);
+      titleInput.addEventListener("change", () => {
+        stage.title = titleInput.value.trim() || `Stage ${index + 1}`;
+        titleInput.value = stage.title;
+        persistWorkflow(project.id, workflow);
+        render();
+      });
+
+      const upButton = el("button", "as-wf-mini", "↑");
+      upButton.type = "button";
+      upButton.disabled = index === 0;
+      upButton.setAttribute("aria-label", `Move stage ${index + 1} up`);
+      upButton.addEventListener("click", () => {
+        [workflow.stages[index - 1], workflow.stages[index]] = [
+          workflow.stages[index],
+          workflow.stages[index - 1],
+        ];
+        // Keep `current` pointing at the same stage when it moves.
+        if (workflow.current === index) workflow.current -= 1;
+        else if (workflow.current === index - 1) workflow.current += 1;
+        persistWorkflow(project.id, workflow);
+        render();
+      });
+
+      const downButton = el("button", "as-wf-mini", "↓");
+      downButton.type = "button";
+      downButton.disabled = index === workflow.stages.length - 1;
+      downButton.setAttribute("aria-label", `Move stage ${index + 1} down`);
+      downButton.addEventListener("click", () => {
+        [workflow.stages[index + 1], workflow.stages[index]] = [
+          workflow.stages[index],
+          workflow.stages[index + 1],
+        ];
+        if (workflow.current === index) workflow.current += 1;
+        else if (workflow.current === index + 1) workflow.current -= 1;
+        persistWorkflow(project.id, workflow);
+        render();
+      });
+
+      const removeButton = el("button", "as-wf-mini as-danger", "Remove");
+      removeButton.type = "button";
+      removeButton.setAttribute("aria-label", `Remove stage ${index + 1}`);
+      removeButton.addEventListener("click", () => {
+        workflow.stages.splice(index, 1);
+        if (workflow.stages.length === 0) {
+          deleteWorkflow(project.id); // empty definition = no workflow
+        } else {
+          if (workflow.current >= workflow.stages.length) {
+            workflow.current = workflow.stages.length - 1;
+          } else if (workflow.current > index) {
+            workflow.current -= 1;
+          }
+          persistWorkflow(project.id, workflow);
+        }
+        render();
+      });
+
+      line.append(titleInput, upButton, downButton, removeButton);
+      row.append(line);
+
+      const promptInput = el("textarea", "as-wf-textarea");
+      promptInput.value = stage.prompt;
+      promptInput.placeholder = "Prompt / instructions for this stage";
+      promptInput.setAttribute("aria-label", `Stage ${index + 1} prompt`);
+      promptInput.addEventListener("change", () => {
+        stage.prompt = promptInput.value;
+        persistWorkflow(project.id, workflow);
+      });
+      row.append(promptInput);
+      editor.append(row);
+    });
+
+    const editorActions = el("div", "as-wf-editor-actions");
+    const addButton = el("button", "as-wf-mini", "Add stage");
+    addButton.type = "button";
+    addButton.addEventListener("click", () => {
+      workflow.stages.push({
+        id: newStageId(),
+        title: `Stage ${workflow.stages.length + 1}`,
+        prompt: "",
+      });
+      if (isNew && workflow.current >= workflow.stages.length) workflow.current = 0;
+      persistWorkflow(project.id, workflow);
+      render();
+    });
+    editorActions.append(addButton);
+
+    if (isNew) {
+      const doneButton = el("button", "as-wf-mini", "Done");
+      doneButton.type = "button";
+      doneButton.addEventListener("click", () => {
+        if (workflow.stages.length === 0) deleteWorkflow(project.id);
+        else persistWorkflow(project.id, workflow);
+        wfEditorOpen.delete(project.id);
+        render();
+      });
+      editorActions.append(doneButton);
+    } else {
+      const deleteButton = el("button", "as-wf-mini as-danger", "Delete workflow");
+      deleteButton.type = "button";
+      deleteButton.addEventListener("click", () => {
+        deleteWorkflow(project.id);
+        wfEditorOpen.delete(project.id);
+        kickoffErrors.delete(project.id);
+        render();
+      });
+      editorActions.append(deleteButton);
+    }
+    editor.append(editorActions);
+    return editor;
   }
 
   function renderUnassignedCard(rows) {
@@ -1475,6 +2158,7 @@ function createController(host, root, storage) {
       pageError = null;
       loading = false;
       autoRecoverSweep(); // #35: opt-in restart of stopped conversations
+      workflowSweep(); // #36: opt-in per-project stage auto-advance
     }
     render();
     scheduleNext();
@@ -1576,6 +2260,14 @@ export const __test = {
   filterSortRows,
   filterSortProjects,
   requestResume,
+  parseWorkflow,
+  serializeWorkflow,
+  isStage,
+  stageComplete,
+  buildKickoffBody,
+  requestKickoff,
+  KICKOFF_MAX_PER_TICK,
+  KICKOFF_DEBOUNCE_MS,
   RESUME_DEBOUNCE_MS,
   RESUME_MAX_PER_TICK,
   CARD_SORT_CHOICES,

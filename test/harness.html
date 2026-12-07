@@ -55,6 +55,15 @@ async function request({ method = "GET", path, body } = {}) {
     if (state === "resume-slow") await new Promise((r) => setTimeout(r, 2000));
     return { ok: true };
   }
+  // #36: workflow kickoff — POST /api/conversations (creation).
+  if (pathname === "/api/conversations" && method === "POST") {
+    window.__kickoffCalls = window.__kickoffCalls || [];
+    window.__kickoffCalls.push(body);
+    if (state === "workflow-kickoff-fail") throw httpError(422, "no agent source");
+    if (state === "workflow-kickoff-slow") await new Promise((r) => setTimeout(r, 2000));
+    return { id: "wf-new-conv-1", title: "New stage conversation", execution_status: "running" };
+  }
+
   if (method !== "GET") throw new Error("bad request");
 
   if (pathname === "/api/projects") {
@@ -107,6 +116,10 @@ async function request({ method = "GET", path, body } = {}) {
     });
   }
 
+  if (pathname === "/api/agent-profiles") {
+    return { profiles: [], active_agent_profile_id: "harness-profile-1" };
+  }
+
   if (pathname === "/api/conversations/search") {
     // Fallback-mode fixture: the two-page overlapping pagination set.
     const query = Object.fromEntries(new URLSearchParams(path.split("?")[1] || ""));
@@ -144,6 +157,34 @@ const host = {
   agentServer: { request },
 };
 
+// #36 workflow demo states: seed a workflow definition for the first project
+// before the app mounts so the editor / active-stage views are reachable.
+const WF_KEY = `agent-status::v1::harness-backend::workflow::${projectsFixture.projects[0].id}`;
+if (state === "workflow-editor") {
+  localStorage.setItem(WF_KEY, JSON.stringify({
+    stages: [
+      { id: "wf-s1", title: "Research", prompt: "Investigate the codebase and write down findings." },
+      { id: "wf-s2", title: "Build", prompt: "Implement the change described in the research notes." },
+      { id: "wf-s3", title: "Ship", prompt: "Open a PR, run the suite, and report." },
+    ],
+    current: 0,
+    autoKickoff: false,
+    currentConversationId: null,
+  }));
+}
+if (state === "workflow-active") {
+  localStorage.setItem(WF_KEY, JSON.stringify({
+    stages: [
+      { id: "wf-s1", title: "Research", prompt: "Investigate the codebase and write down findings." },
+      { id: "wf-s2", title: "Build", prompt: "Implement the change described in the research notes." },
+      { id: "wf-s3", title: "Ship", prompt: "Open a PR, run the suite, and report." },
+    ],
+    current: 1,
+    autoKickoff: false,
+    currentConversationId: null,
+  }));
+}
+
 const container = document.getElementById("app");
 const unregister = activate(host);
 
@@ -158,6 +199,22 @@ if (state === "loading") {
     // Fail the next refresh so the stale banner shows over retained data.
     state0.failNext();
     container.querySelector(".as-refresh").click();
+  }
+  if (state === "workflow-editor" || state === "workflow-active") {
+    // Expand the first card, then open the workflow editor (editor state)
+    // or just show the active-stage view.
+    const firstToggle = await new Promise((resolve) => {
+      const t = setInterval(() => {
+        const c = container.querySelector(".as-card-toggle");
+        if (c) { clearInterval(t); resolve(c); }
+      }, 50);
+      setTimeout(() => { clearInterval(t); resolve(null); }, 8000);
+    });
+    if (firstToggle) firstToggle.click();
+    if (state === "workflow-editor") {
+      const setup = container.querySelector(".as-wf-edit");
+      if (setup) setup.click();
+    }
   }
   if (state === "focus-refresh") {
     container.querySelector(".as-refresh").focus();
