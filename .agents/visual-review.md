@@ -18,6 +18,12 @@ GitHub repo badge and agent progress bar all verified against issues #32/#33 acc
 criteria and the visual contract; 0 Blocking, 3 new risk-accepted (RA-7R…RA-9R).
 See "Round 2" section at end.**
 
+**Round-3 verdict (v0.3.0 filter bar, 2026-12-07): PASS — filter/search/sort controls,
+indicator, Clear, auto-expand and per-backend persistence verified against issue #34
+acceptance criteria and the standing visual contract; 0 Blocking, 4 new risk-accepted
+(RA-10R…RA-13R). Capture 19 re-shot clean (scrollbar artifact removed). See "Round 3"
+section at end.**
+
 ## Method
 
 Evidence-based, two tracks:
@@ -222,3 +228,105 @@ measurement with PIL/numpy, WCAG contrast computation.
 standing visual contract; 0 new Blocking findings, 3 new risk-accepted items (RA-7R…RA-9R)
 joined by the 6 open risk-accepteds from round 0. Cumulative: VB-1/VB-2 closed (round 1),
 RA-1…RA-6 + RA-7R…RA-9R risk-accepted.
+
+## Round 3 — v0.3.0 filter bar (filter / search / sort), 2026-12-07
+
+Scope: commit `8fba450` (feat(filter): status filter, title search, card sort; issue
+#34) layered on the passed v0.2.0 baseline, plus QA gap tests `b545064` (suite 145→151
+green) and the security pass. Inputs: capture `19-filtered-working.png` (re-shot clean
+this stage — see capture-gap note), `20-phone-filtered.png`, live DOM audit against the
+harness double (`state=filtered` + route-injected variants), pixel measurement with
+PIL/numpy, WCAG contrast computation.
+
+### Capture-gap note — capture 19 re-shot
+
+The coder's original `19-filtered-working.png` carried a **browser scrollbar artifact**:
+a white strip x1265–1279 (full height) with a grey thumb x1268–1276 — the page was
+captured at viewport height 1400 with the document scrolled (docScrollH 2079 > clientH
+900), so chromium painted its overlay scrollbar into the PNG. All other captures (02,
+06, 08, 15, 16, 17) show 0 white px in the right strip; only 19 was affected. This is a
+capture-condition artifact, **not an app visual defect** (the app sets no scrollbar
+styling; the host page scrolls normally). Re-shot with `fullPage: true` at 1280×900 →
+new capture 2079×1280, 0 white px in the right strip, all content bands verified
+(header 24–67, summary 119–154, filter bar 179–216, 12 card bands h132, footer
+2042–2048). Gold confinement re-verified on the reshoot (bbox y24–59 x931–1050, 3804 px,
+header Refresh only).
+
+### Control geometry and placement
+
+- **Filter bar** sits between the summary chips and the first card (band y179–216 in
+  the reshoot; DOM: `div.as-filter-bar` after `div.as-summary`), full content width
+  x121–1144, `box-sizing: border-box`, `margin-bottom: 16px` — matches the §4.5 rhythm
+  (16px between major blocks).
+- **Controls**: status select (x121–254, w133), search input (x291–610, w319), sort
+  select (x642–806, w164), indicator (x846–1139, w293 when visible). All h36 (y180–215);
+  inter-cluster gaps uniformly 8px; `border-box` confirmed on every control.
+- **Tap targets**: select/input/button all min-height 36px (§4.9); Clear button 28px
+  (inside the 36px indicator row — see RA-11R).
+
+### Indicator and Clear (issue #34: "filter indicator, Clear filter button")
+
+- **Visibility**: indicator hidden when no filter/search active (verified live:
+  `indicatorVisible: false` at rest); appears on filter or search.
+- **Tint**: working-bucket 12% over surface = (49,60,53) — 7,250 px measured in the
+  filter band of the reshoot, x846–1139. Border 40% working composited (95,128,69).
+  Text `--as-text-secondary` (238,242,247) on tint = **10.22:1** (AAA).
+- **Clear button**: inside the indicator, `min-height: 28px`, surface bg, white text
+  (15.32:1), `--as-border` 1px, 6px radius. Click clears status+search+sort to defaults
+  (verified live: `filterValue: ""`, `searchValue: ""`, `sortValue: "needs-first"`,
+  indicator hidden, cards re-render unfiltered).
+- **Persistence**: per-backend localStorage keys `${backendId}::filter|::sort|::search`
+  (extension.js:724–980); restore is whitelist-validated + try/catch (security pass
+  RA-S9); verified live across remount (filter survives reload, per-backend isolation
+  confirmed by QA gap tests).
+
+### Auto-expand and card behaviour while filtering
+
+- **Rule**: `isExpanded = filterActive && !emptyProject ? shownRows.length > 0 :
+  expanded.has(project.id)` (extension.js:1044) — matching cards auto-expand, zero-match
+  cards stay collapsed, manual expand state untouched when the filter clears. Verified
+  live: filter=working → 12 cards all expanded with 1 row each; filter=needs_you →
+  zero-match cards render collapsed headers only.
+- **Sort**: `filterSortProjects()` sorts matches by the selected rule
+  (needs-first / stalled-first / last-active / name A–Z); unassigned pseudo-project
+  always last. Verified live: sort=last-active reorders cards; sort=name A–Z alphabetical.
+- **Summary counts stay unfiltered** (issue #34 explicit): summary chips still show
+  Working 12 / Idle 12 / Resolved 24 while the board is filtered (DOM audit); card-level
+  count chips likewise unfiltered.
+
+### Phone 390px (capture 20)
+
+- No horizontal scroll (scrollWidth 390 = viewport); filter-bar controls wrap to 4 rows
+  (x-extents row1 16–236/270, row2 16–272, row3 16–373, row4 16–226); summary chips wrap
+  to 2 bands (y178 x16–270, y222 x16–372); gold Refresh bbox (16,118)–(135,153) confined
+  to the header; no content in the right 2 columns (x>373). All controls ≥36px tall.
+
+### Regression checks (C1–C10)
+
+- **C4 gold confinement**: reshoot 19 gold bbox y24–59 x931–1050 (header Refresh only,
+  3804 px); 0 gold px in the filter-bar band or any card region. `box-shadow|gradient`
+  count in extension.js still 0.
+- **C1/C2 chips**: summary band in reshoot 19 shows surface (33,37,47) fills only —
+  0 needs/stalled tints (fixture has needs 0), confirming round-1 VB-2 fix holds under
+  the filter bar. Chip emoji + bold counts unchanged (round-1 VB-1 fix intact).
+- **C7 focus**: filter controls join the tab order; focus ring
+  (`2px solid color-mix(--as-focus 60%, transparent)`, offset 2px, radius 8px) renders
+  on select/input/Clear (verified live, y179–216 ring band h38).
+- **Suite**: 151/151 green (7 files) after the round; validator passed.
+
+### Round-3 findings
+
+| # | Screen | Finding | Evidence | Class |
+|---|---|---|---|---|
+| RA-10R | 19, DOM | Filter-control borders (`--as-border` 75,84,104) measure 2.02:1 against the card surface — under WCAG 1.4.11's 3:1 for UI-component boundaries. Mitigation: the same border token is used by every v0.1.0/v0.2.0 control (selects, chips, repo badge) which passed review; each control also carries a ≥36px hit area and a high-contrast focus ring, and the boundary is decorative rather than informational. Changing the token for the filter bar alone would diverge from the standing palette. | computed ratio 2.02; token grep (same border on all controls). | risk-accepted |
+| RA-11R | 19, DOM | Clear button is 28px tall (12px text + 2px×2 padding + 2px border), under the 36px control height used elsewhere in the filter bar and under WCAG 2.5.8's 24px AA minimum is met (28 ≥ 24) but the 36px house rhythm is not. Mitigation: it sits inside the 36px indicator row (the row is the effective target), it is a secondary destructive-free action, and 28px is the standing token for inline secondary buttons. | DOM rect h=28; CSS `.as-filter-clear` min-height 28px. | risk-accepted |
+| RA-12R | 19, DOM | Search placeholder (`--as-text-dim` 126,138,158) on surface measures 4.39:1 — marginally under AA 4.5:1 for 12px text. Identical to RA-8R (last-active line): the dim token is the standing design-system value used at 10 sites; placeholder text is transient hint, not content, and the input's value text is full-contrast. | computed ratio 4.39; token usage grep. | risk-accepted |
+| RA-13R | 19 (original) | The coder's original capture 19 contained a browser-scrollbar artifact (white strip + grey thumb at the right edge) from a viewport-height capture of a 2079px document. Re-shot clean this stage (fullPage, 0 white px in right strip). Recorded so the artifact is not mistaken for an app defect in future reviews; no production code involved. | pixel strip analysis (12,683 white px original vs 0 reshoot); v030j.mjs. | risk-accepted (capture artifact, resolved) |
+
+### Round-3 verdict
+
+**PASS.** The v0.3.0 filter bar meets issue #34's acceptance criteria and the standing
+visual contract; 0 new Blocking findings, 4 new risk-accepted items (RA-10R…RA-13R)
+joined by the 9 open risk-accepteds from rounds 0–2. Cumulative: VB-1/VB-2 closed
+(round 1), RA-1…RA-6 + RA-7R…RA-9R + RA-10R…RA-13R risk-accepted. Capture 19 re-shot
+clean.
