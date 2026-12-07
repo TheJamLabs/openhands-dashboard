@@ -48,6 +48,11 @@ new card elements (RA-Q18 closed). Suite is now 120 tests; version 0.2.0.
 ## Post-delivery round 5 (2026-12-07, #36 workflow auto-kickoff, v0.5.0)
 
 - Suite is now 188 tests / 9 files (added test/workflow.test.js, 23 tests). Version 0.5.0.
+- QA pass 2026-12-07 (commit 55bc106): 6 gap tests → 196 committed, green.
+  RA-S12 (auto-recover does not exclude coordinators by role) — the failing
+  gap test is held UNCOMMITTED in test/resume.test.js (annotated
+  KNOWN-FAILING) pending the user's product decision; do not commit or
+  resolve it either way until that answer lands. See .agents/qa.md §5.
 - Workflow storage key: `agent-status::v1::<backendId>::workflow::<projectId>`, blob
   `{stages:[{id,title,prompt}], current, autoKickoff, currentConversationId}`.
 - Kickoff endpoint: `POST /api/conversations` (minimal StartConversationRequest:
