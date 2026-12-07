@@ -70,3 +70,8 @@ Visual contract: `.agents/design.md` + `DESIGN.md`.
 - Version bumped 0.3.0 → 0.4.0 (canvas-extension.json, package.json); docs re-worded away from absolute "read-only" (README intro, user-guide, install step 6, limitations row, runbook data-safety note).
 - Screenshots: `.agents/screenshots/21-resume-button.png`, `22-auto-recover-on.png`, `23-resume-pending.png` (harness `resume-slow` state delays the POST so the "Resuming…" disabled/aria-busy state is captured), `24-resume-phone.png`.
 - Issue #35 created (label kind/feature), board item on "Meridian — Standards gap closure" (PVT_kwHOABMxus4Bupv0) set In Progress → Done, issue closed with implementation comment.
+
+## Board-hygiene addendum (2026-12-07, verification pass)
+
+- Issue #35 was closed but missing from the "agent-status delivery" board (PVT_kwHOABMxus4Bu3Uz); added via `addProjectV2ItemById` and set Status=Done. Board now 35/35 items Done.
+- Verification re-run at HEAD 6855ff6: `npx vitest run` → 165 tests green (8 files); `validate-extension.mjs` → passed; working tree clean; origin/main in sync.
