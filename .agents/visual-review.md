@@ -2,8 +2,9 @@
 
 Stage: visual-reviewer. Date: 2026-12-06.
 Inputs: `.agents/design.md` (§6, ten screenshot-checkable acceptance criteria C1–C10),
-`DESIGN.md` (standing standard), `.agents/screenshots/` (15 coder captures 01–15 plus
-re-captures 02b and fixed 10–13 from this stage), `.agents/qa.md`, `.agents/implementation.md`.
+`DESIGN.md` (standing standard), `.agents/screenshots/` (coder captures 01–16, re-captures
+02b and fixed 10–13 from this stage, plus v0.2.0 captures 17–18), `.agents/qa.md`,
+`.agents/implementation.md`.
 
 **Initial verdict: REWORK — 2 Blocking findings (VB-1, VB-2), both localised to
 `renderChips` (extension.js:650–668). 6 risk-accepted items. No production code modified
@@ -11,6 +12,11 @@ by this stage.**
 
 **Post-fix verdict (round 1, 2026-12-06): PASS — VB-1 and VB-2 both verified-fixed.
 See "Post-fix verification" below. visual-review → done.**
+
+**Round-2 verdict (v0.2.0 card elements, 2026-12-06): PASS — last-active indicator,
+GitHub repo badge and agent progress bar all verified against issues #32/#33 acceptance
+criteria and the visual contract; 0 Blocking, 3 new risk-accepted (RA-7R…RA-9R).
+See "Round 2" section at end.**
 
 ## Method
 
@@ -125,3 +131,94 @@ Suite 101 tests green; static validator passes. New capture
 **PASS.** Both Blocking findings verified-fixed; no new Blockings observed in the fix
 commit's diff scope (renderChips only) or capture 16. C1 and C2 now pass.
 Visual-review stage: **done**.
+
+---
+
+## Round 2 — v0.2.0 card elements (last-active, repo badge, progress bar), 2026-12-06
+
+Scope: commit `1a0d74c` (feat(cards): last-activity indicator, GitHub repo badge, agent
+progress bar; issues #32/#33) layered on the passed v0.1.0 baseline, plus QA regression
+guard `43cb8b6`. Inputs: captures `17-last-active-repo-progress.png` (full board) and
+`18-card-closeup.png` (first card), live DOM audit against the harness double, pixel
+measurement with PIL/numpy, WCAG contrast computation.
+
+### Element 1 — last-active line (#32): **PASS**
+
+- **DOM**: `.as-card-last-active` renders `Last active: 17h ago`, `title` = full ISO
+  `2026-12-06T20:08:17.362652Z` (hover/narrow shows exact time per spec), 12px,
+  `--as-text-dim` (126,138,158) — matches design.md §4.6 type scale (12px/400 dim for
+  timestamps/hints) and the `formatRelative` house style.
+- **Derivation**: `lastActivityIso(rows)` = max parseable `updatedAt` across all rows
+  including the coordinator; junk/missing timestamps skipped; `No activity` fallback
+  verified live (zero-row card with coordinator nulled renders "No activity", no crash).
+- **Pixel (17)**: dim text band present in the header of all 12 cards (169–216 dim px
+  per header band); (18) closeup shows the line at 12px dim.
+- **States**: persists over stale data (stale banner + rows + last-active all present
+  after an armed-failNext refresh); absent only when a card has no data (error card).
+
+### Element 2 — GitHub repo badge (#33): **PASS**
+
+- **DOM**: `<a class="as-card-repo">` text `TheJamLabs/CareLearn ↗`,
+  `href=https://github.com/TheJamLabs/CareLearn/issues`, `target=_blank`,
+  `rel="noopener noreferrer"`; pill styling per tokens: raised bg (44,49,63),
+  `--as-border` (75,84,104) 1px, 999px radius, 12px `--as-text-secondary` text.
+  Contrast 11.54:1 (AA/AAA pass).
+- **Per-card isolation**: with `pull_requests` injected on one project only, exactly one
+  card renders the badge (12-card DOM sweep: 1 badge, 11 null); pixel sweep of capture
+  17 finds the pill (border runs x580–726, y203–225) inside card 1 only — zero
+  border-colour runs >100px anywhere below y432. Matches QA regression guard `43cb8b6`.
+- **Click behaviour**: mouse click opens the link in a new tab (popup observed to
+  `https://github.com/TheJamLabs/CareLearn/issues`) and does NOT toggle the card
+  (`stopPropagation` at extension.js:812; body `hidden` unchanged). Keyboard Enter on
+  the focused badge also opens the link and does not toggle. Tab reaches the badge
+  (toggle → badge order verified); focus ring renders (`2px solid white/60`, offset 2px).
+- **Hidden when absent**: no badge on cards whose rows carry no `pull_requests`
+  (harness default for projects 2–12); unit + UI tests cover hide/derive paths.
+
+### Element 3 — agent progress bar (#33): **PASS**
+
+- **ARIA**: `role=progressbar`, `aria-valuemin=0`, `aria-valuemax=100`,
+  `aria-valuenow=75`, `aria-label="Agent progress: 75% settled"`, title tooltip
+  "(resolved + idle of 4)". Semantics correct.
+- **Value correctness**: fixture rows = running(working) + finished/resolved ×2 +
+  coordinator finished→idle ⇒ settled 3/4 = 75% — matches `aria-valuenow` and the
+  pixel-measured fill (741px of 989px bar = 75.0% in both 17 and 18).
+- **Styling**: 4px track, raised bg, 999px radius; fill = `color-mix(resolved 70%,
+  dim 30%)` computed (152,165,185) ≈ expected (151,164,184); fill-vs-track contrast
+  5.14:1 (≥3:1 non-text UI pass). Bar spans full card content width (x226–1214 in 17,
+  card padding 16px respected). All 12 cards show one bar each in capture 17.
+- **Suppression**: hidden on per-card-error cards (per-card-error state: error card has
+  no bar, other 11 do) and on zero-conversation cards (`agentProgress` returns null at
+  total=0 — verified live). Loading state renders 0 bars (skeletons, no fake data).
+  Truncated/fallback mode: bar present on the synthesized project card.
+
+### Cross-cutting checks
+
+- **Gold confinement (C4)**: capture 17 gold pixels confined to header Refresh
+  (y24–59); zero gold on any new element. `box-shadow|gradient` count in extension.js
+  still 0.
+- **Phone 390px (C6 extension)**: no horizontal scroll (scrollWidth 390 = viewport);
+  last-active (122px) and badge (170px) sit on the toggle's wrapped second row inside
+  the card (x33–341 < 374 card right edge); bar 324px wide, 4px tall. New elements add
+  no overflow. (Badge/last-active are not standalone tap targets — they ride the
+  ≥36px toggle row; badge itself is 23px tall but its click area is augmented by the
+  toggle's min-height via flex wrap; WCAG 2.5.8 AA target-size (24px min) — badge 23px
+  is 1px under; see RA-7R.)
+- **No regressions to C1–C10**: round-1 verified chip/tint behaviour untouched by
+  `1a0d74c` (diff scope: renderCard, fetchProjectsMode, normalizers, CSS additions only);
+  capture 17 summary bar unchanged from capture 16.
+
+### Round-2 findings
+
+| # | Screen | Finding | Evidence | Class |
+|---|---|---|---|---|
+| RA-7R | 17/18, DOM | Repo badge is 23px tall (12px text + 2px×2 padding + 2px border), 1px under the WCAG 2.5.8 AA 24px minimum target size. Mitigation: it sits inside the ≥36px card-toggle row and adjacent targets are large; the badge is a secondary convenience link, not the primary card action. | DOM rect h=23 (desktop) / 23 (phone); CSS `.as-card-repo` padding 2px 8px. | risk-accepted |
+| RA-8R | DOM | Last-active dim-on-surface contrast is 4.39:1, marginally under WCAG AA 4.5:1 for 12px text. The token `--as-text-dim` #7E8A9E is the standing design-system value (design.md §4.3) already used for raw-status text, mode indicator and zero-count chips throughout v0.1.0 (which passed review); changing it for this one line would diverge from the token table. | computed ratio 4.39; token usage grep (10 sites). | risk-accepted |
+| RA-9R | DOM | The repo badge `<a>` is nested inside the card-toggle `<button>` — interactive content inside a button is invalid HTML5. Browser behaviour verified correct anyway (badge click/Enter opens the link, does not toggle; toggle Enter/Space still toggles), and jsdom tests pass. A future refactor could move the badge outside the button with absolute positioning or restructure the header as a div with an explicit toggle button. | DOM `buttonContainsAnchor: true`; nested2–7.mjs behavioural matrix. | risk-accepted |
+
+### Round-2 verdict
+
+**PASS.** All three v0.2.0 card elements meet their issue acceptance criteria and the
+standing visual contract; 0 new Blocking findings, 3 new risk-accepted items (RA-7R…RA-9R)
+joined by the 6 open risk-accepteds from round 0. Cumulative: VB-1/VB-2 closed (round 1),
+RA-1…RA-6 + RA-7R…RA-9R risk-accepted.
