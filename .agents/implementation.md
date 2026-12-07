@@ -58,3 +58,15 @@ Visual contract: `.agents/design.md` + `DESIGN.md`.
 - Validator: passed. Screenshot: `.agents/screenshots/19-filtered-working.png` (harness `state=filtered`, Working filter applied).
 - Version bumped 0.2.0 → 0.3.0 (canvas-extension.json, package.json); docs/user-guide.md gained a "Filter and sort" section; docs/runbook.md test counts updated (7 suites, 145 tests).
 - Issue #34 created, board item on "agent-status delivery" set Done, issue closed with implementation comment.
+
+## Post-delivery round 4 (user feedback #35 — resume/restart + auto-recover)
+
+| Item | Issue | Status | Files | Validation |
+|---|---|---|---|---|
+| Resume button on stopped rows + opt-in per-backend Auto-recover | #35 | done | extension.js (`RESUME_DEBOUNCE_MS=1500`, `RESUME_MAX_PER_TICK=5`, `requestResume`, `resumeConversation`, `autoRecoverSweep`, `resumeInFlight`/`resumeCooldown` maps, `.as-resume`/`.as-auto-recover` DOM + CSS, per-backend localStorage `autoRecover`), test/resume.test.js (new), test/harness.html (`resume`/`resume-fail`/`resume-slow` states), test/host-double.js (POST /run support), docs (README, user-guide, install, limitations, runbook) | 20 new tests green (pure: requestResume POST shape, debounce/cooldown, in-flight guard, max-per-tick, coordinator exclusion; UI: button only on stopped rows, pending aria-busy+disabled, auto-recover toggle persistence + sweep); full suite 165 green (8 files); validator passed |
+
+- Guardrails verified: stopped rows only (`executionStatus !== "stopped"` early-return), one in-flight POST per conversation (`resumeInFlight` Set), 1.5 s per-conversation failure debounce (`resumeCooldown`), silent failure (no error UI — row simply stays stopped), never coordinators (sweep skips rows with `parent_conversation_id`/coordinator flag), auto cap 5 per tick.
+- Auto-recover toggle: opt-in, default off, persisted per backend (`${backendId}::autoRecover`), sweep runs after every successful refresh while on.
+- Version bumped 0.3.0 → 0.4.0 (canvas-extension.json, package.json); docs re-worded away from absolute "read-only" (README intro, user-guide, install step 6, limitations row, runbook data-safety note).
+- Screenshots: `.agents/screenshots/21-resume-button.png`, `22-auto-recover-on.png`, `23-resume-pending.png` (harness `resume-slow` state delays the POST so the "Resuming…" disabled/aria-busy state is captured), `24-resume-phone.png`.
+- Issue #35 created (label kind/feature), board item on "Meridian — Standards gap closure" (PVT_kwHOABMxus4Bupv0) set In Progress → Done, issue closed with implementation comment.

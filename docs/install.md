@@ -23,8 +23,11 @@ is no server to deploy, no npm, and no build step — the app is three files
 3. **Install**, then **Enable**.
 4. When prompted, **accept the trust notice**. The app runs as same-realm
    JavaScript in your Canvas session with your session's authority over the
-   agent-server. It is read-only (GET requests only, verified by its test
-   suite and a security audit), but trust is your call.
+   agent-server. It reads freely (GET requests only for status data,
+   verified by its test suite and a security audit); its single write path
+   is the opt-in Resume button / off-by-default Auto-recover toggle, which
+   only ever restarts your own stopped conversations at your explicit
+   request. Trust is your call.
 5. **Reload the page.** *Agent status* appears in the navigation; open it.
 
 ## Path B — backend-local path (vendored)
@@ -59,8 +62,10 @@ git show v0.1.0:extension.js > ~/apps/agent-status/extension.js
    badges.
 5. **Deep links** — clicking a conversation title opens that conversation in
    Canvas.
-6. **No mutations** — the app issues GET requests only (check the browser
-   network tab: every request is `GET /api/...`).
+6. **No automatic mutations** — every request the app makes on its own is a
+   `GET /api/...` (check the browser network tab). The only `POST` is
+   `POST /api/conversations/{id}/run`, and only when you press **Resume** or
+   Auto-recover is enabled (off by default).
 
 ## If something looks wrong
 
@@ -81,8 +86,9 @@ git show v0.1.0:extension.js > ~/apps/agent-status/extension.js
   leave or clear.
 - **Roll back to a previous version**: Path A — re-point the app at an older
   tag (e.g. `v0.1.0`); Path B — replace the three vendored files with the
-  older tag's copies, then reload. The app is read-only, so there is nothing
-  to migrate and rollback cannot lose data.
+  older tag's copies, then reload. The app stores no data of its own beyond
+  browser-local preferences, so there is nothing to migrate and rollback
+  cannot lose data.
 
 Full operator detail (CI gates, release tagging, observability) is in
 [runbook.md](runbook.md).

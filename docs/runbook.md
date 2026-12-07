@@ -13,7 +13,7 @@ them). Source of truth for the ops design: `.agents/ops.md`.
 1. `actions/checkout@v4` + `actions/setup-node@v4` (Node 20 — matches the
    vitest 5 floor)
 2. `npm ci` — lockfile-reproducible dev deps (vitest 5.1.2, jsdom)
-3. `npm test` — the vitest suite (145 tests at v0.3.0)
+3. `npm test` — the vitest suite (165 tests at v0.4.0)
 4. `node .github/scripts/validate-extension.mjs .` — the static Canvas App
    gate
 
@@ -21,7 +21,7 @@ them). Source of truth for the ops design: `.agents/ops.md`.
 
 | Gate | Command | Expected |
 |---|---|---|
-| Tests | `npm test` | 7 suites, 145 tests passed (v0.3.0), exit 0 |
+| Tests | `npm test` | 8 suites, 165 tests passed (v0.4.0), exit 0 |
 | Static validation | `node .github/scripts/validate-extension.mjs .` | `Canvas App validation passed`, exit 0 |
 | Dependency audit (optional, pre-release) | `npm audit --omit=dev` | 0 vulnerabilities (the shipped app has zero runtime deps) |
 
@@ -72,11 +72,13 @@ R-09 lifecycle tests). Uninstall removes the app registration entirely.
 - *Vendored installs:* replace the three files with the older tag's copies
   (`git show v0.1.0:extension.js > …`), then reload.
 
-**Data safety:** the app is read-only — it creates, mutates, and deletes
-nothing on the server, stores nothing outside browser-local `localStorage`
-(poll interval + expanded cards, namespaced `agent-status::v1::…`), and owns
-no database or files. There is nothing to migrate in either direction;
-rollback cannot lose data.
+**Data safety:** the app never mutates the server on its own — its only
+write path is the opt-in Resume button / off-by-default Auto-recover toggle
+(`POST /api/conversations/{id}/run`, restarting the user's own stopped
+conversations at their explicit request). It stores nothing outside
+browser-local `localStorage` (poll interval + expanded cards + auto-recover
+flag, namespaced `agent-status::v1::…`), and owns no database or files.
+There is nothing to migrate in either direction; rollback cannot lose data.
 
 **Trigger guidance:** any post-install regression traceable to the app (vs
 the host/server) → disable first (instant), then bisect via tags.

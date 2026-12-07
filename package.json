@@ -1,9 +1,9 @@
 {
   "name": "agent-status",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
-  "description": "Read-only Agent Canvas App showing agent conversation status buckets globally and per project.",
+  "description": "Agent Canvas App showing agent conversation status buckets globally and per project, with an opt-in Resume/Auto-recover write path.",
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest"

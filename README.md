@@ -1,6 +1,6 @@
 # agent-status
 
-A read-only **Agent Canvas App** that shows, at a glance, which of your agents
+An **Agent Canvas App** that shows, at a glance, which of your agents
 need attention: a global summary bar with six bucket counts
 (**Needs you · Stalled · Working · Idle · Resolved · Other**) plus one card
 per project with an agent table — deep-linked conversation titles, bucket
@@ -9,9 +9,13 @@ when an agent stopped on one. Each card also shows a **last-activity**
 indicator, a **GitHub repo badge** (when the project's agents have opened
 pull requests), and an **agent progress bar** (settled resolved + idle share).
 
-The app **only reads** from your local agent-server API and never mutates
-anything: no conversations are created, stopped, or answered from this page.
-Install and enable are performed by you, on your own box.
+The app reads from your local agent-server API and never mutates anything
+on its own: no conversations are created, stopped, or answered automatically.
+Its single write path is explicit and opt-in — a **Resume** button on stopped
+rows (and the off-by-default **Auto-recover** toggle) that restarts a stopped
+conversation via the server's own run endpoint; see the
+[user guide](docs/user-guide.md). Install and enable are performed by you,
+on your own box.
 
 ![The board: summary bar with six bucket chips, project cards, tinted needs/stalled rows](docs/images/16-vb-fix-summary-chips.png)
 
@@ -40,7 +44,9 @@ from this repository:
    sub-path/`repo_path` needed).
 3. Install the app, then **enable** it.
 4. When prompted, **trust** the extension (it runs in your Canvas session
-   with access to your agent-server API — read-only, but trust is your call).
+   with access to your agent-server API — reads freely, but its only write path (Resume /
+Auto-recover) acts on your own conversations at your explicit request;
+trust is your call).
 5. Reload the page. **Agent status** appears in the navigation; open it.
 
 To disable or remove: **Customize › Apps**, then disable/uninstall
@@ -98,8 +104,10 @@ conversations*, not "other activity" — don't hunt for them in the tables.
 
 ## Compatibility & development
 
-- **Tested against agent-server 1.64.1.** The app parses responses
-  tolerantly, but behavior on other versions is not guaranteed.
+- **Tested against agent-server 1.64.1** (status reads); the Resume write
+  path uses the server's run endpoint as verified on **1.66.0**. The app
+  parses responses tolerantly, but behavior on other versions is not
+  guaranteed.
 - `npm install` / `npm test` in this repository are for **contributors and
   QA only** (Vitest + jsdom test harness). Nothing about running the app on
   your own box requires npm.

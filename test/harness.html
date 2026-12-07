@@ -39,9 +39,23 @@ window.__harness = state0;
 // "refresh-in-flight" delays it so the disabled Refresh button is captured.
 const hang = () => new Promise(() => {});
 
-async function request({ method = "GET", path } = {}) {
-  if (method !== "GET" || !path.startsWith("/")) throw new Error("bad request");
+async function request({ method = "GET", path, body } = {}) {
+  if (!path.startsWith("/")) throw new Error("bad request");
   const pathname = path.split("?")[0];
+
+  // #35: the app's only write path — Resume / Auto-recover POST /run.
+  const runMatch = pathname.match(/^\/api\/conversations\/([^/]+)\/run$/);
+  if (runMatch) {
+    if (method !== "POST") throw new Error("bad method");
+    window.__resumeCalls = window.__resumeCalls || [];
+    window.__resumeCalls.push(runMatch[1]);
+    if (state === "resume-fail") throw httpError(500, "boom");
+    // "resume-slow" delays the response so the pending "Resuming…" state is
+    // observable for screenshots (the real POST is near-instant).
+    if (state === "resume-slow") await new Promise((r) => setTimeout(r, 2000));
+    return { ok: true };
+  }
+  if (method !== "GET") throw new Error("bad request");
 
   if (pathname === "/api/projects") {
     if (state === "loading" || state === "refresh-in-flight") return hang();
@@ -60,11 +74,17 @@ async function request({ method = "GET", path } = {}) {
       throw httpError(500, "boom");
     }
     if (state === "stale" && failNext) throw new TypeError("Failed to fetch");
+    const stoppedIds = new Set(
+      state === "resume" || state === "resume-fail" || state === "resume-slow"
+        ? [convBase.conversations[0].conversation_id, convBase.conversations[1].conversation_id]
+        : [],
+    );
     return structuredClone({
       ...convBase,
       project_id: projectId,
       conversations: convBase.conversations.map((c) => ({
         ...c,
+        execution_status: stoppedIds.has(c.conversation_id) ? "stopped" : c.execution_status,
         conversation_id: `${projectId}-${c.conversation_id}`,
         parent_conversation_id:
           c.parent_conversation_id === convBase.coordinator.conversation_id

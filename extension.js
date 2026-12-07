@@ -232,6 +232,18 @@ const STYLES = `
 .as-row-time { margin-left: auto; font-size: 12px; color: var(--as-text-dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .as-row-ask { flex-basis: 100%; font-size: 13px; color: var(--as-text-secondary); overflow-wrap: anywhere; }
 
+/* resume button (#35) */
+.as-resume {
+  min-height: 28px; padding: 0 10px; border: 1px solid var(--as-border); border-radius: 6px;
+  background: var(--as-surface-raised); color: var(--as-text); font: inherit; font-size: 12px;
+  cursor: pointer; white-space: nowrap;
+}
+.as-resume:hover:not(:disabled) { border-color: var(--as-text-dim); }
+.as-resume:disabled { opacity: 0.6; cursor: not-allowed; }
+
+/* auto-recover toggle (#35) */
+.as-auto-recover { width: 16px; height: 16px; accent-color: var(--as-primary); cursor: pointer; }
+
 /* error / empty / skeleton */
 .as-panel {
   border: 1px solid color-mix(in srgb, var(--as-danger) 40%, transparent); border-radius: 12px;
@@ -503,6 +515,23 @@ async function requestJson(host, path) {
   return host.agentServer.request({ method: "GET", path });
 }
 
+// Resume/restart (#35): the only write path the app may ever take, and only
+// behind the explicit per-project toggle. Evidence: agent-server 1.66.0
+// conversation_router POST /conversations/{id}/run →
+// StartConversationRequest; a stopped conversation restarts with an empty
+// body (agent_settings defaults), an errored one is refused — the UI offers
+// the button only for stopped rows.
+const RESUME_DEBOUNCE_MS = 1500; // per-conversation, one in-flight at a time
+const RESUME_MAX_PER_TICK = 5; // guardrail: bounded fan-out per auto-recover tick
+
+async function requestResume(host, conversationId) {
+  return host.agentServer.request({
+    method: "POST",
+    path: `/api/conversations/${encodeURIComponent(conversationId)}/run`,
+    body: {},
+  });
+}
+
 async function fetchProjectsMode(host, projectsRaw) {
   const projects = (pickArray(projectsRaw, ["projects", "items"]) ?? [])
     .map(normalizeProject)
@@ -724,6 +753,7 @@ function createController(host, root, storage) {
   const filterKey = `${STORAGE_PREFIX}${backendId}::filter`;
   const searchKey = `${STORAGE_PREFIX}${backendId}::search`;
   const sortKey = `${STORAGE_PREFIX}${backendId}::sort`;
+  const autoRecoverKey = `${STORAGE_PREFIX}${backendId}::auto_recover`;
 
   // Per-mount ownership (§9): generation counter, disposer chain, no module state.
   let generation = 0;
@@ -739,6 +769,13 @@ function createController(host, root, storage) {
 
   let pollMs = readPoll();
   const expanded = readExpanded();
+
+  // Auto-recover (#35): opt-in, default off. Only stopped conversations are
+  // restarted, at most RESUME_MAX_PER_TICK per tick, per-conversation
+  // debounce; failures are silent and retried next tick.
+  let autoRecover = readAutoRecover();
+  const resumeInFlight = new Set(); // conversation ids with a pending POST
+  const resumeCooldown = new Map(); // conversation id → epoch ms until retry allowed
 
   // Filter/sort state (#34), namespaced per backend like the poll choice.
   let filterBucket = "all";
@@ -763,6 +800,22 @@ function createController(host, root, storage) {
       // storage unavailable (private mode etc.) — fall through to default
     }
     return DEFAULT_POLL_MS;
+  }
+
+  function readAutoRecover() {
+    try {
+      return storage.getItem(autoRecoverKey) === "1"; // default off; only "1" enables
+    } catch {
+      return false;
+    }
+  }
+
+  function persistAutoRecover() {
+    try {
+      storage.setItem(autoRecoverKey, autoRecover ? "1" : "0");
+    } catch {
+      // persistence is best-effort
+    }
   }
 
   function readExpanded() {
@@ -790,6 +843,53 @@ function createController(host, root, storage) {
     return staleError !== null && snapshot !== null;
   }
 
+  // Resume/restart (#35) — the app's only write path. Guarded: stopped rows
+  // only, one in-flight POST per conversation, per-conversation cooldown on
+  // failure, and (auto path) a hard cap per tick. Silent failure: the row
+  // simply stays stopped and the next tick/refresh retries.
+  async function resumeConversation(row, { auto = false } = {}) {
+    if (disposed) return;
+    if (!row || row.executionStatus !== "stopped") return;
+    if (resumeInFlight.has(row.id)) return;
+    const cooldownUntil = resumeCooldown.get(row.id) ?? 0;
+    if (Date.now() < cooldownUntil) return;
+    if (auto) {
+      if (!autoRecover) return;
+      if (resumeInFlight.size >= RESUME_MAX_PER_TICK) return;
+    }
+    const gen = generation;
+    resumeInFlight.add(row.id);
+    render(); // reflect the pending state on the button
+    try {
+      await requestResume(host, row.id);
+    } catch {
+      // silent: back off this conversation for one debounce window
+      if (!disposed && gen === generation) {
+        resumeCooldown.set(row.id, Date.now() + RESUME_DEBOUNCE_MS);
+      }
+    } finally {
+      resumeInFlight.delete(row.id);
+      if (!disposed && gen === generation) render();
+    }
+  }
+
+  // Auto-recover sweep (#35): called after every successful refresh while the
+  // toggle is on. Collects stopped rows (coordinator + members + unassigned)
+  // and restarts up to RESUME_MAX_PER_TICK of them.
+  function autoRecoverSweep() {
+    if (!autoRecover || disposed || !snapshot) return;
+    const rows = allRowsOf(snapshot);
+    let started = 0;
+    for (const row of rows) {
+      if (started >= RESUME_MAX_PER_TICK) break;
+      if (row.executionStatus !== "stopped") continue;
+      if (resumeInFlight.has(row.id)) continue;
+      if (Date.now() < (resumeCooldown.get(row.id) ?? 0)) continue;
+      started += 1;
+      resumeConversation(row, { auto: true });
+    }
+  }
+
   function buildDom() {
     root.replaceChildren();
     root.classList.add("agent-status-root");
@@ -814,7 +914,22 @@ function createController(host, root, storage) {
     }
     pollSelect.value = String(pollMs);
     pollLabelEl.append(pollSelect);
-    controls.append(refreshButton, pollLabelEl);
+    // Auto-recover toggle (#35): opt-in, default off, persisted per backend.
+    const autoLabel = el("label", "as-poll-label", "Auto-recover");
+    const autoCheckbox = el("input", "as-auto-recover");
+    autoCheckbox.type = "checkbox";
+    autoCheckbox.checked = autoRecover;
+    autoCheckbox.setAttribute("aria-label", "Auto-recover stopped conversations");
+    autoCheckbox.title =
+      "On refresh, automatically restart stopped conversations (max 5 per refresh). Off by default.";
+    autoCheckbox.addEventListener("change", () => {
+      autoRecover = autoCheckbox.checked;
+      persistAutoRecover();
+      if (autoRecover) autoRecoverSweep();
+      render();
+    });
+    autoLabel.append(autoCheckbox);
+    controls.append(refreshButton, pollLabelEl, autoLabel);
     header.append(heading, controls);
 
     const staleBanner = el("div", "as-banner as-stale");
@@ -924,9 +1039,9 @@ function createController(host, root, storage) {
     });
 
     const dom = {
-      header, updatedLine, refreshButton, pollSelect, staleBanner, truncationBanner,
-      flagOffBanner, summary, filterBar, statusSelect, searchInput, sortSelect,
-      filterIndicator, filterIndicatorText, clearButton, content, footer,
+      header, updatedLine, refreshButton, pollSelect, autoCheckbox, staleBanner,
+      truncationBanner, flagOffBanner, summary, filterBar, statusSelect, searchInput,
+      sortSelect, filterIndicator, filterIndicatorText, clearButton, content, footer,
     };
     return dom;
   }
@@ -1018,6 +1133,31 @@ function createController(host, root, storage) {
     const time = el("span", "as-row-time", formatRelative(row.updatedAt));
 
     rowEl.append(link, bucket, status, time);
+
+    // Resume button (#35): stopped conversations only. The app's sole write
+    // path; pending state is reflected via aria-busy + disabled.
+    if (row.executionStatus === "stopped") {
+      const pending = resumeInFlight.has(row.id);
+      const resumeButton = el(
+        "button",
+        "as-resume",
+        pending ? "Resuming…" : "Resume",
+      );
+      resumeButton.type = "button";
+      resumeButton.disabled = pending;
+      resumeButton.setAttribute("aria-busy", String(pending));
+      resumeButton.setAttribute(
+        "aria-label",
+        `Resume conversation ${row.title}`,
+      );
+      resumeButton.title = "Restart this stopped conversation";
+      resumeButton.addEventListener("click", (event) => {
+        event.stopPropagation();
+        resumeConversation(row);
+      });
+      rowEl.append(resumeButton);
+    }
+
     if (row.bucket === "needs_you" && row.ask) {
       rowEl.append(el("span", "as-row-ask", row.ask));
     }
@@ -1334,6 +1474,7 @@ function createController(host, root, storage) {
       staleError = null;
       pageError = null;
       loading = false;
+      autoRecoverSweep(); // #35: opt-in restart of stopped conversations
     }
     render();
     scheduleNext();
@@ -1434,6 +1575,9 @@ export const __test = {
   pickArray,
   filterSortRows,
   filterSortProjects,
+  requestResume,
+  RESUME_DEBOUNCE_MS,
+  RESUME_MAX_PER_TICK,
   CARD_SORT_CHOICES,
   FILTER_VALUES,
   DEFAULT_CARD_SORT,

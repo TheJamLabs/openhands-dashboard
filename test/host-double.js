@@ -27,7 +27,8 @@ class HttpError extends Error {
  *
  * Options:
  *   routes:      [{ match, respond }] — first match wins.
- *                match: string (exact path) or RegExp over the full path+query.
+ *                match: string (exact path), RegExp over the full path+query,
+ *                         or predicate fn(request) => boolean.
  *                respond: fn(request) => body | Promise, or a literal body,
  *                         or { httpError: HttpError }, or { networkError: true }.
  *   apiVersion:  host apiVersion to report (default "1").
@@ -44,9 +45,11 @@ export function createHostDouble(options = {}) {
     const full = request.path + (request.query ? `?${request.query}` : "");
     for (const route of routes) {
       const m = route.match;
-      if (typeof m === "string" ? request.path === m : m instanceof RegExp ? m.test(full) || m.test(request.path) : false) {
-        return route;
-      }
+      let hit = false;
+      if (typeof m === "string") hit = request.path === m;
+      else if (m instanceof RegExp) hit = m.test(full) || m.test(request.path);
+      else if (typeof m === "function") hit = !!m(request);
+      if (hit) return route;
     }
     return null;
   }

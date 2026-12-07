@@ -1,9 +1,11 @@
 # Agent status — user guide
 
-The **Agent status** app is a read-only sidebar page in Agent Canvas that shows,
+The **Agent status** app is a sidebar page in Agent Canvas that shows,
 at a glance, which of your agents need attention. It reads from your own
-agent-server API and never changes anything: no conversations are created,
-stopped, or answered from this page.
+agent-server API and never changes anything on its own: no conversations are
+created, stopped, or answered automatically. Its only write path is the
+opt-in **Resume** button (and the off-by-default **Auto-recover** toggle)
+described below.
 
 ![The board: summary bar with six bucket chips, project cards, tinted needs/stalled rows](images/16-vb-fix-summary-chips.png)
 
@@ -172,6 +174,20 @@ targets are at least 36px.
 Every interactive element — Refresh, the interval select, card toggles, and
 row links — is natively focusable with a visible focus ring, and card toggles
 expose `aria-expanded`. The summary bar is a labelled region.
+
+## Resuming a stopped conversation
+
+Stopped conversations (the **Stalled** bucket) show a **Resume** button.
+Pressing it POSTs the server's own run endpoint for that conversation —
+the same action as starting it again in Canvas — and the row re-classifies
+on the next refresh. The app never resumes anything by itself:
+
+- **Resume** appears only on `stopped` rows; one request per conversation is
+  ever in flight, and a failed resume is retried at most once every 1.5 s.
+- **Auto-recover** (toolbar toggle, per backend, **off by default**) resumes
+  up to 5 stopped conversations per refresh tick, most recently updated
+  first. It never touches coordinators or conversations that are already
+  running.
 
 ## What the app reads
 
