@@ -87,3 +87,73 @@ Edge-case coverage confirmed present in fixtures/tests: empty projects list, emp
 - **security**: no `innerHTML`/`eval`/`new Function`/`document.write`/`WebSocket`/`Worker`/`import()` anywhere in `extension.js`; all host interaction via `host.agentServer` GET only (single `method: "GET"`); titles/asks rendered via `textContent` (markup-injection test exists); conversation links use `encodeURIComponent`. Security stage's audit (RA-S1…RA-S6) stands.
 - **visual-review**: poll select values are ms strings; `.as-card-name` is the card title class (`.as-mono` in fallback); rows are `div.as-row` inside `.as-card-body`; ask text renders only on needs-you rows.
 - **devops/documentation**: test count is now 99; suite runtime ~3.5s.
+---
+
+# QA Report — v0.2.0 post-delivery feature round (#32, #33)
+
+Date: 2026-12-06 (pass 2) · Pass type: **focused pass on commit `1a0d74c`** (v0.1.0 baseline already PASSed above; findings RA-Q1…RA-Q14 above remain in force and unchanged).
+Scope: review of the two new features' code paths, verification of the 18 new tests, full-suite + validator re-run, docs/design-token check. Read-only on production code; only `test/` files and `.agents/` artifacts touched.
+
+## Verdict
+
+**PASS — 0 Blocking findings.** 5 new risk-accepted observations (RA-Q15…RA-Q19). Suite now **120 tests green** (119 from the coder + 1 QA regression guard added in commit `43cb8b6`); validator passes.
+
+## 1. Runs
+
+| Run | Result |
+|---|---|
+| `npm test` at `1a0d74c` (coder's suite) | 119/119 passed |
+| `npm test` after QA regression guard (`43cb8b6`) | **120/120 passed** |
+| `validate-extension.mjs .` | **passed** (version 0.2.0 in manifest + package.json consistent) |
+
+## 2. Code-path review (extension.js diff v0.1.0..1a0d74c)
+
+**#32 `lastActivityIso`** — correct and tolerant:
+- Non-string, empty, missing, and unparseable (`Date.parse` → NaN) timestamps are skipped; `null` rows skipped; returns `null` for empty input → card shows "No activity" with no `title`.
+- `time <= latestTime` tie-break keeps the first-seen ISO; deterministic.
+- Rendered via `el()` text (textContent path) — no injection surface; ISO on hover via `.title`.
+
+**#33 `projectRepo`** — correct and tolerant:
+- Skips non-plain-object PR entries, empty/missing owner or repo (`str()` returns null for non-strings); returns `null` when nothing well-formed exists → badge hidden.
+- **Per-project computation in `fetchProjectsMode`** (`repo: projectRepo([coordinator, ...members].filter(Boolean))`) — this is the badge-leak fix: repo can only come from the project's own rows. Render fallback `project.repo ?? projectRepo(rows)` is per-card `rows` (coordinator + that project's members), so no cross-card leak is possible even in fallback mode (where `pullRequests` is always `[]` → badge hidden, matching the documented mode difference).
+- href built with `encodeURIComponent` on owner and repo → no URL injection from server data; `target="_blank"` + `rel="noopener noreferrer"`; `click` handler `stopPropagation()` prevents card-toggle. All three asserted in tests.
+- Mixed repos per project: first well-formed entry wins (coordinator's rows first, then members) — deterministic, documented in code comment.
+
+**#33 `agentProgress`** — correct: `null` for empty projects (bar hidden); settled = resolved + idle share; bar hidden on errored cards (`!project.error`). ARIA progressbar semantics complete (role, valuemin/valuemax/valuenow, aria-label) plus a human-readable `.title`.
+
+**Normalization** — `pullRequests` added to both normalizers; fallback (`normalizeSearchItem`) hardcodes `[]` with an accurate comment (search items carry no `pull_requests` on 1.64.1).
+
+## 3. New-test verification (18 coder tests + 1 QA guard)
+
+- `normalizers.test.js` (+12): `lastActivityIso` (max pick, empty, junk mix, single row), `projectRepo` (first well-formed, none, junk skip, empty), `agentProgress` (share, empty→null, all/none settled). Assertions match the claimed behaviours; junk cases genuinely exercise the tolerance paths.
+- `ui.test.js` (+6): Last-active max + ISO title; "No activity" on junk (title falsy); badge render (tagName, text, exact href, target, rel, **click does not change aria-expanded**); badge hidden when no PRs; progress bar (role, valuenow=50 for 2-of-4, fill width 50%, aria-label); bar hidden for empty project. All assert real DOM state, not mocks.
+- **Badge-leak fix**: the coder's fix is real (per-project `repo` in `fetchProjectsMode`), but the coder's tests did NOT include a two-card leak scenario — the harness change only made the badge *visually* differ. **QA added the regression guard** (`43cb8b6`): two projects, only one with `pull_requests` → exactly one badge, on the repo-bearing card ("Leak A"). Passes.
+- Harness (`test/harness.html`): `pull_requests` injected only for the first project — consistent with the per-project fix; screenshots 17/18 added for visual-reviewer.
+
+## 4. Docs & design tokens
+
+- README updated (intro paragraph names all three additions). ✅
+- `docs/user-guide.md` card-anatomy section does **not yet mention** the last-active indicator, repo badge, or progress bar (documentation stage pre-dates this round) — see RA-Q18.
+- All new CSS uses existing design tokens only (`--as-surface-raised`, `--as-text-dim`, `--as-text-secondary`, `--as-border`, `--as-bucket-resolved` via `color-mix`) — dark-theme safe, no hardcoded colors. ✅
+- Phone layout: `.as-card-toggle` is `flex-wrap: wrap` with `gap: 8px 16px`, and the new spans have `white-space: nowrap` — they wrap to their own line on narrow viewports rather than overflowing. ✅ (pixel confirmation belongs to visual-reviewer; screenshots 17/18 available.)
+
+## 5. Findings (v0.2.0)
+
+### Blocking
+**None.**
+
+### Risk-accepted (new)
+
+| ID | Finding | Disposition |
+|---|---|---|
+| RA-Q15 | Repo badge is derived from `pull_requests`, so it is absent until an agent opens a PR — the common case early on. | Documented in code comment + README ("when the project's agents have opened pull requests"); no API field exists on 1.64.1. |
+| RA-Q16 | Mixed repos per project: first well-formed entry wins (coordinator rows first). A project spanning two repos shows one badge. | Deterministic and acceptable at expected scale; noted in code comment. |
+| RA-Q17 | Progress bar counts `idle` as settled — a conversation idle-but-not-resolved counts toward progress. | Matches the feature spec ("settled (resolved+idle) share"); ARIA label says "settled" explicitly. |
+| RA-Q18 | `docs/user-guide.md` card anatomy not yet updated for the three new elements (docs stage predates the round). | Documentation stage should fold in; non-blocking, README already covers it. |
+| RA-Q19 | Badge inside the card-toggle `<button>`: an `<a>` inside a `<button>` is technically invalid HTML; works in all target browsers because the click `stopPropagation` + native anchor activation prevent the toggle. | Risk accepted: alternative (moving the badge outside the toggle button) would change the visual contract; behaviour verified by test (click does not toggle). Flag for visual-reviewer to confirm no focus-trap oddity in real browsers. |
+
+## 6. Notes for downstream stages
+
+- **visual-review**: new elements are `.as-card-last-active` (span in toggle), `.as-card-repo` (anchor pill in toggle), `.as-card-progress` + `.as-card-progress-fill` (div between toggle and body). Screenshots `.agents/screenshots/17-last-active-repo-progress.png` and `18-card-closeup.png` show the badge on the first project only (harness injects PRs for project 0). Check: badge focus ring inside the toggle button (RA-Q19), phone wrap at 390px, progress fill color legibility on dark theme.
+- **security**: new external surface is one `https://github.com/<owner>/<repo>/issues` link per card, owner/repo `encodeURIComponent`-escaped, `rel="noopener noreferrer"`, `target="_blank"`. No new fetches, no mutation verbs, still textContent rendering for all server-derived strings. Repo name is server-derived but only lands in an href path segment (encoded) and textContent — no injection.
+- **documentation**: fold the three new card elements into `docs/user-guide.md` card anatomy (RA-Q18).
