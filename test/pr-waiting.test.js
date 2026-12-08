@@ -286,4 +286,112 @@ describe("#38 PR-waiting rendering and scan behaviour", () => {
     // no assertion failures above = dispose guard held
     expect(true).toBe(true);
   });
+
+  // QA gap tests (v0.7.0 pass) — flag decay, error-cache non-caching,
+  // fallback-mode inertness, and the row-marker/card-badge pairing.
+
+  it("#38: a flag clears when the conversation is no longer idle/finished", async () => {
+    const projectId = projectsFixture.projects[0].id;
+    const idleId = `${projectId}-${convFixtureBase.conversations[1].conversation_id}`;
+    let status = "finished";
+    const { root, dispose, unregister } = await mountBoard({
+      conversationsFn: () => {
+        const base = convFixtureBase;
+        return {
+          ...base,
+          project_id: projectId,
+          conversations: base.conversations.map((c) => ({
+            ...c,
+            conversation_id: `${projectId}-${c.conversation_id}`,
+            execution_status:
+              `${projectId}-${c.conversation_id}` === idleId ? status : c.execution_status,
+          })),
+          coordinator: { ...base.coordinator, conversation_id: `${projectId}-${base.coordinator.conversation_id}` },
+        };
+      },
+      eventsRoute: {
+        match: isEventsSearch,
+        respond: (req) =>
+          req.path.includes(idleId)
+            ? { items: [{ observation: `PR: ${PR}` }], next_page_id: null }
+            : { items: [], next_page_id: null },
+      },
+    });
+    await flushMany();
+    expect(root.querySelector(".as-chip.as-pr-waiting").hidden).toBe(false);
+    // The conversation restarts (running): the flag must clear on the next
+    // recompute even though the cache still holds the PR link.
+    status = "running";
+    root.querySelector(".as-refresh").click();
+    await flushMany();
+    expect(root.querySelector(".as-chip.as-pr-waiting").hidden).toBe(true);
+    expect(root.querySelectorAll(".as-card-pr-waiting")).toHaveLength(0);
+    expect(root.querySelectorAll(".as-row-pr")).toHaveLength(0);
+    dispose(); unregister();
+  });
+
+  it("#38: a failing scan is not cached — the conversation is retried next tick", async () => {
+    const { double, root, dispose, unregister } = await mountBoard({
+      eventsRoute: {
+        match: isEventsSearch,
+        respond: () => new HttpError(500, { detail: "boom" }),
+      },
+    });
+    await flushMany();
+    const first = double.requests.filter((r) => r.path.includes("/events/search")).length;
+    expect(first).toBeGreaterThan(0);
+    expect(root.querySelector(".as-chip.as-pr-waiting").hidden).toBe(true);
+    root.querySelector(".as-refresh").click();
+    await flushMany();
+    const second = double.requests.filter((r) => r.path.includes("/events/search")).length;
+    // Errors leave no cache entry, so the next tick legitimately re-scans.
+    expect(second).toBeGreaterThan(first);
+    dispose(); unregister();
+  });
+
+  it("#38: fallback (search) mode never scans or flags", async () => {
+    const double = createHostDouble({
+      routes: [
+        routes.httpError("/api/projects", 404, { detail: "Project not found" }),
+        routes.json(/^\/api\/conversations\/search/, loadFixture("conversations-search.json")),
+        eventsRoute({ items: [{ observation: PR }], next_page_id: null }),
+      ],
+    });
+    const unregister = activate(double.host);
+    const dispose = await double.mountPage("status", container);
+    await vi.waitFor(() => expect(container.querySelector(".as-card")).toBeTruthy());
+    await flushMany();
+    const root = container.querySelector(".agent-status-root");
+    expect(double.requests.some((r) => r.path.includes("/events/search"))).toBe(false);
+    expect(root.querySelector(".as-chip.as-pr-waiting").hidden).toBe(true);
+    expect(root.querySelectorAll(".as-card-pr-waiting")).toHaveLength(0);
+    dispose(); unregister();
+  });
+
+  it("#38: row marker and card badge pair up on the same project", async () => {
+    const p1 = projectsFixture.projects[0].id;
+    const { root, dispose, unregister } = await mountBoard({
+      eventsRoute: {
+        match: isEventsSearch,
+        respond: (req) =>
+          req.path.includes(p1)
+            ? { items: [{ observation: `see ${PR}` }], next_page_id: null }
+            : { items: [], next_page_id: null },
+      },
+    });
+    await flushMany();
+    const marker = root.querySelector(".as-row-pr");
+    expect(marker).toBeTruthy();
+    const badged = [...root.querySelectorAll(".as-card")].filter(
+      (c) => c.querySelector(".as-card-pr-waiting"),
+    );
+    expect(badged).toHaveLength(1);
+    // The flagged card is the one whose rows include the marker: open the
+    // badged card and confirm the marker lives inside it.
+    const toggle = badged[0].querySelector(".as-card-toggle");
+    if (toggle.getAttribute("aria-expanded") !== "true") toggle.click();
+    await flushMany();
+    expect(badged[0].querySelector(".as-row-pr")).toBeTruthy();
+    dispose(); unregister();
+  });
 });

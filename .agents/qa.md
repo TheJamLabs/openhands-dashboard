@@ -534,3 +534,127 @@ RA-Q1…RA-Q25, RA-S12 (resolved: auto-recover now skips coordinators by role,
 - **docs**: user-guide "Seeing when the app stepped in" matches verified
   behaviour including the honest limitations (per-backend localStorage,
   50-entry cap, 24h TTL, manual Resume not logged). No doc change needed.
+
+---
+
+# QA Report — v0.7.0 PR-review waiting flag (#38, commits 446a028 + 5286a10)
+
+Focused QA pass, 2026-12-08. Test-only + docs pass; no production code
+touched. Validator note: the static validator lives at the skill path
+(`/opt/agent-canvas/node_modules/@openhands/extensions/skills/canvas-extension-api/scripts/validate-extension.mjs`),
+not `scripts/validate-extension.mjs` — the coder's note is correct.
+
+## Verdict
+
+**PASS** — 0 Blocking. 2 new risk-accepted (RA-Q28, RA-Q29). Suite 227 → 231
+tests (10 files), all green. Static validator passed.
+
+## 1. Runs
+
+- Baseline at 5286a10: 227/227 green; validator passed.
+- After this pass: **231/231 green** (4 QA gap tests added); validator passed.
+
+## 2. Code-path review
+
+### Scan machinery
+
+- Bound: `prScanSweep` holds a per-tick `budget = PR_SCAN_MAX_PER_TICK (10)`;
+  each dispatched scan decrements it; already-flagged and fresh-cache rows
+  are skipped WITHOUT consuming budget (coder test proves ≤10 fetches/tick).
+- Cache: in-memory `prCache` keyed by conversationId, `{checkedAt, updatedAt,
+  links}`; `prScanDue` invalidates on `updated_at` change (coder test) and
+  on the 60s interval. Errors leave NO cache entry (`links = null` → no
+  set), so failures retry next tick (new gap test) — correct: silent
+  degradation must not become a 60s blind spot.
+- One in-flight fetch per conversation: `prScanInFlight` Set guards both the
+  sweep and the cache write.
+- Dispose guard: `prScanConversation` returns before touching cache/render
+  when `disposed` (coder test disposes mid-flight, removes the container,
+  and nothing throws). The generation counter is not re-checked here, but
+  the sweep only runs inside `refresh()` after the generation guard, and a
+  post-dispose `render()` is a no-op on a cleared container — acceptable.
+- Shape tolerance: `scanEventsForPr` handles `{items}`, `{events}`, bare
+  array, junk (`items: "junk"` → []), recurses to depth 6, caps 3 links
+  (pure tests).
+- Fallback (search) mode: sweep and recompute both gate on
+  `snapshot.mode === "projects"` — no scans, no flags (new gap test).
+
+### Heuristic + rendering
+
+- `extractPrLinks`: stateless global regex, dedupes, caps 3, ignores
+  issues/ URLs and non-strings (pure tests). `PR_URL_RE` has no anchors —
+  a link embedded in longer text still matches (intended tolerance).
+- Association: only `idle`/`finished` rows are candidates (`prScanCandidates`,
+  pure test); a running conversation is never fetched (coder test).
+- Additive semantics: `prWaiting` is a separate Map; bucket counts, chips
+  and sorting are untouched — verified by reading the render path and by
+  the existing suite staying green.
+- Global chip: `.as-chip.as-pr-waiting` sits OUTSIDE the `.as-summary`
+  region (root.append order confirmed), hidden at zero, counts PROJECTS
+  not conversations (coder test), aria-label set.
+- Card badge `.as-card-pr-waiting` with per-conversation links in the title
+  tooltip; row marker `.as-row-pr` "⏳ PR posted" with the link as title.
+  New gap test proves marker and badge pair on the same project card.
+- Flag decay: `recomputePrWaiting` re-filters by CURRENT row status, so a
+  flagged conversation that restarts (running) loses its flag even with a
+  warm cache (new gap test).
+
+## 3. QA gap tests added (this pass, test-only)
+
+`test/pr-waiting.test.js` — 4 tests appended:
+
+1. A flag clears when the conversation is no longer idle/finished (cache
+   stays warm; recompute drops it).
+2. A failing scan is not cached — the conversation is retried next tick.
+3. Fallback (search) mode never scans or flags (404 projects-flavoured
+   detail → fallback; zero events/search requests).
+4. Row marker and card badge pair up on the same project card.
+
+Harness gotcha re-confirmed (matches AGENTS.md note): the search route must
+match by REGEX (`/^\/api\/conversations\/search/`) — the request carries a
+query string, so an exact-path string matcher never hits.
+
+## 4. Verification of the 13 coder tests
+
+All meaningful, none tautological: pure-helper tests assert concrete regex
+behaviour (dedupe, cap 3, non-PR URLs, junk), shape tolerance across
+items/events/bare-array, and candidate filtering; mount tests assert chip
+visibility/count, card badge text + tooltip, row marker title, running-row
+exclusion via request inspection, the ≤10/tick bound, silent 404
+degradation with the page still healthy, no-double-fetch within the cache
+window, updated_at invalidation, project-level (not conversation-level)
+counting, and the dispose guard.
+
+## 5. Findings (v0.7.0)
+
+### Blocking
+
+**None.**
+
+### Risk-accepted (new)
+
+| ID | Finding | Disposition |
+|---|---|---|
+| RA-Q28 | The flag is a heuristic: it cannot tell an open PR from a merged one (over-count) and misses PRs whose link never appears in the last 50 events (under-count); large boards scan a rotating subset so the flag can lag. | User-approved simple-by-design (documented in user-guide "Honest limitations" and, as of this pass, in docs/limitations.md). Revisit only if a PR-state signal exists server-side. |
+| RA-Q29 | `limit=50` fetches only the FIRST page of events (`next_page_id` is never followed) — a conversation whose PR link sits in older events is missed. | Consistent with the bounded-scan design and the documented under-count limitation; following pages would multiply the fan-out cost. Accepted. |
+
+### Carry-forward
+
+RA-Q1…RA-Q27, RA-S1…RA-S12 unchanged.
+
+## 6. Notes for downstream stages
+
+- **security**: read-only feature — GET `/api/conversations/{id}/events/search?limit=50`
+  only; no new mutation surface, no localStorage writes, no secrets. Event
+  text is regex-matched in-page and only PR URLs (github.com pull links) are
+  ever rendered; the link goes into a `title` tooltip, not an href — no
+  javascript:/data: URL injection path.
+- **visual-review**: new DOM — `.as-chip.as-pr-waiting` (global chip,
+  outside `.as-summary`, hidden at zero), `.as-card-pr-waiting` (card badge,
+  ⏳ emoji — verify via DOM textContent per the no-emoji-font rule),
+  `.as-row-pr` (row marker "⏳ PR posted", link in title). Harness states
+  `pr-waiting` / `pr-waiting-expanded` exist; screenshots 33–35 committed.
+- **docs**: user-guide "PR-review flag" section matches verified behaviour
+  (bounded scan, cache, silent degradation, additive flag, honest
+  limitations). docs/limitations.md was MISSING the v0.7.0 row — added in
+  this pass (RA-Q28/Q29 row).
