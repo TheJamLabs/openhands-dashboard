@@ -30,6 +30,12 @@ criteria and the standing visual contract; 0 Blocking, 3 new risk-accepted (RA-2
 Fresh retry of the stalled attempt; gold-confinement "second gold element" hypothesis
 disproved (it was the Refresh button). See "Round 5" section at end.**
 
+**Round-6 verdict (v0.7.0 PR-review waiting indicators, 2026-12-08): PASS — global
+"⏳ PR review N" line, project-card badge and "⏳ PR posted" row marker verified against
+issue #38 acceptance criteria and the standing visual contract; 0 Blocking, 2 new
+risk-accepted (RA-25R…RA-26R). Summary-region purity, hidden-at-zero, phone-390 wrap and
+gold confinement all verified. See "Round 6" section at end.**
+
 ## Method
 
 Evidence-based, two tracks:
@@ -509,3 +515,54 @@ summary-chip emoji present in DOM (capture-env font gap carry-forward), focus ri
 new toggle, raw-status adjacency intact, empty-log line hidden, no phone overflow
 (scrollWidth 390 = clientWidth 390). Cumulative: VB-1/VB-2 closed (round 1), RA-1…RA-6 +
 RA-7R…RA-9R + RA-10R…RA-13R + RA-14R…RA-21R + RA-22R…RA-24R risk-accepted.
+
+---
+
+## Round 6 — v0.7.0 PR-review waiting indicators (issue #38, commits 446a028 + 5286a10)
+
+**Scope:** pixel + DOM + computed-style review of the three new surfaces — global
+"⏳ PR review N" chip line, project-card "⏳ PR review" badge, "⏳ PR posted" row marker —
+against captures 33 (`33-pr-waiting.png`, 1280×1501), 34 (`34-pr-waiting-expanded.png`,
+1280×1725), 35 (`35-pr-waiting-phone.png`, 390×2017) plus fresh Playwright probes against
+harness states `pr-waiting` / `pr-waiting-expanded` / `ready` at 1280×900 and 390×844.
+No vision-capable model this session; numeric fallback per skill (capture gap recorded).
+
+### Checks and evidence
+
+| # | Check | Result | Evidence |
+|---|-------|--------|----------|
+| 1 | Summary-region purity (design.md C-adjacent, #38 requirement) | **PASS** | DOM: `.as-summary` children = 5 × `as-chip` only, `every(child.classList.contains("as-chip")) === true`; `prChip.parentElement !== summary`; `prChip` is root-level sibling appended after `summary` (extension.js:1742), `nextSibling = as-interventions`. |
+| 2 | Hidden-at-zero | **PASS** | DOM at state `ready`: `prChip.hidden === true`, count text "0", aria-label "No projects waiting for PR review"; 0 card badges, 0 row markers. CSS `.as-chip` has no `display` override defeating `[hidden]` (chip renders `display: flex` only when visible; hidden attr removes it from layout — verified via zero-count state not rendering the chip band). |
+| 3 | ⏳ glyph codepoints | **PASS (DOM)** | All three surfaces carry U+23F3 (codepoint `23f3`) in DOM: chip `.as-chip-emoji`, card badge text, row marker text. Capture rendering shows a monochrome glyph cluster (93 saturated red px at y132–142 x142–152 in capture 33 — the ⏳ hourglass renders with red accents via the emoji font at reduced saturation in headless Chromium). Known capture-env emoji-font gap (Round 0 / RA carry-forward): codepoint presence is the contract; pixel colour of emoji is capture-dependent. Row bucket 🔵 renders in colour in the same captures, so the font is present but ⏳'s multi-colour rendering degrades — recorded as capture gap, not a UI defect. |
+| 4 | Design-token consistency — global chip | **PASS** | Computed style at 390px: `min-height: 36px` (house control rhythm), `border: needs 22% (color(srgb 0.906 0.416 0.369 / 0.22))`, `font-size: 13px`, `color: --as-text-secondary` (#EEF2F7), `background: --as-surface` (#21252F) — identical base to bucket chips (`.as-chip` extension.js:151–156) with only the border tint changed to the needs bucket. Pixel: chip border band (76,51,57) = needs 22% over surface, 296 px at y119–154 x128–271 in capture 33. |
+| 5 | Design-token consistency — card badge | **PASS** | CSS: pill (`border-radius: 999px`), border needs-30%, bg needs-10% over surface, 12px `--as-text-secondary` — same recipe as the v0.6.0 `.as-row-badge`/`.as-card-pr-waiting` family. Pixel: border30 (92,58,61) 56 px at y323–345 x481–576 (capture 33); bg10 band confirmed; phone capture 35 badge y541–563 x33–128 renders with pill outline + tinted bg. |
+| 6 | Design-token consistency — row marker | **PASS** | CSS: pill, border needs-26% (matches `.as-row-badge` 26% precedent), 11px `--as-text-secondary`. Pixel: border26 (85,55,59) present in captures 33/34/35. Row child order verified in DOM: `as-row-title, as-row-bucket, as-row-status, as-row-time, as-row-pr` — marker appended after time, before the Resume button slot (stopped-conversation rows in this fixture are not `executionStatus === "stopped"`, so no Resume button — consistent with prior rounds' fixture). |
+| 7 | PR link in row-marker tooltip | **PASS** | DOM: `.as-row-pr` `title === "https://github.com/TheJamLabs/CareLearn/pull/42"` (the PR URL from the fixture event). Card badge title carries project + PR context. Global chip title explains the heuristic. |
+| 8 | Gold confinement (C4) | **PASS** | Gold (#C9B974 ±10) pixel inventory: capture 33 = 3812 px, single band y24–59 x808–927 (header Refresh); capture 34 = identical band y24–59; capture 35 = 3823 px, band y118–153 x16–135 (phone header Refresh). **Zero gold px anywhere else** — no PR surface uses gold; all three use the needs-bucket tint family. |
+| 9 | Dark theme | **PASS** | Root bg (20,23,31) at (5,5) in all three captures; all new surfaces use `--as-surface` / `--as-text-secondary` / needs-bucket blends; no light-mode leaks. |
+| 10 | Phone-390 wrap (riskiest surface) | **PASS** | Live probe at 390×844: `scrollWidth 390 === clientWidth 390`, zero elements with `right > 391`. PR chip rect x16 w358 h36 — single row, no wrap needed at count "1"; chip is `inline-flex` inside a `flex-wrap: wrap` root flow so multi-chip wrap is handled by the standing summary-wrap pattern. Capture 35 confirms: chip band y327–360 full-width, no horizontal overflow. |
+| 11 | C1–C10 regressions | **PASS** | DOM at `pr-waiting-expanded`: summary chips 5 (pure), intervention toggle + list present (v0.6.0 intact), card progress bars 12, banners 3, workflow UI classes 0 in this fixture (workflow surfaces are seeded only in `workflow-*` states — harness.html:179–182; absence here is fixture scope, not regression; `as-card-progress` renders). Global `:focus-visible` rule unchanged (extension.js:101–103). Gold confinement verified above. |
+
+### New risk-accepted items
+
+| ID | Capture | Finding | Measurement | Disposition |
+|----|---------|---------|-------------|-------------|
+| RA-25R | 33, DOM | ⏳ (U+23F3) renders as a low-saturation monochrome glyph in headless-Chromium captures while 🔵 renders in colour — the emoji-font capture gap again, this time on a multi-colour codepoint. In a real browser with a colour emoji font the glyph renders as designed. | 93 saturated px (red accents) at y132–142 x142–152; codepoint `23f3` confirmed in DOM on all three surfaces. | risk-accepted (capture-env font gap, standing carry-forward; DOM codepoint audit is the contract check) |
+| RA-26R | 33/34, computed | Card badge + row marker borders use needs-bucket blends at 30%/26% over surface → ≈2:1 contrast against surface, under WCAG 1.4.11's 3:1 for UI-component boundaries. Same standing treatment as RA-10R (filter controls) and RA-19R/RA-24R (wf-edit/mini/resume/intervention toggle); the badges are informational (no hit area required) and the text inside is `--as-text-secondary` at full contrast. | computed border blends; token grep. | risk-accepted (standing informational-badge border token) |
+
+### Capture gap
+
+No vision-capable model available this session (same as rounds 4–5). All judgment via
+numeric pixel analysis (PIL/numpy band/cluster/color matching), DOM structure audits and
+computed-style probes against the live harness. The ⏳ glyph's *presence* is verified by
+codepoint audit; its *colour rendering* in captures is font-dependent and recorded under
+RA-25R rather than judged as pixels.
+
+### Round-6 verdict
+
+**PASS.** The v0.7.0 PR-review waiting surfaces meet the standing visual contract;
+0 new Blocking findings, 2 new risk-accepted items (RA-25R…RA-26R). Summary-region purity
+(bucket chips remain the only `.as-summary` children), hidden-at-zero, gold confinement
+(Refresh-only), dark theme, phone-390 no-overflow and C1–C10 regressions all verified.
+Cumulative: VB-1/VB-2 closed (round 1), RA-1…RA-6 + RA-7R…RA-9R + RA-10R…RA-13R +
+RA-14R…RA-21R + RA-22R…RA-24R + RA-25R…RA-26R risk-accepted.
