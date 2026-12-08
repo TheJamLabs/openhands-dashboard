@@ -420,3 +420,117 @@ now states auto-recover skips coordinators. Suite: 197/197 green.
 - **coder** (only if the user decides role-exclusion): the fix is a
   `row.isCoordinator` skip in `autoRecoverSweep` (the flag is already
   normalized); the pending test then passes as written.
+
+---
+
+# QA Report — v0.6.0 auto-recover intervention log (#37, commit 529ea61)
+
+Focused QA pass, 2026-12-08. Test-only + docs pass; no production code
+touched.
+
+## Verdict
+
+**PASS** — 0 Blocking. 2 new risk-accepted (RA-Q26, RA-Q27). Suite 211 → 214
+tests (9 files), all green. Static validator passed.
+
+## 1. Runs
+
+- Baseline at 529ea61: 211/211 green; validator passed.
+- After this pass: **214/214 green** (3 QA gap tests added); validator passed.
+
+## 2. Code-path review
+
+### Log write path
+
+- Guard conditions verified in `resumeConversation`: the log write happens
+  only inside `if (auto && !disposed && gen === generation)` after the POST
+  resolves — manual presses (`auto:false`) never log (test), failures never
+  log (test), and a late response after dispose is dropped (test).
+- Dedupe: `appendIntervention` filters the same `conversationId` before
+  prepending, so a re-restart refreshes the entry instead of duplicating
+  (pure test). Bounded: `slice(0, max)` drops oldest past 50 (pure test).
+- Restore whitelist: `readInterventions` → `parseInterventions` drops
+  non-objects, missing/empty/non-string fields, unparseable `at`, and
+  duplicate ids; caps at 50 (pure + remount tests). Non-array or malformed
+  JSON → `[]` (try/catch + Array check).
+- 24h TTL: lazy cleanup in `freshInterventions`, applied on restore AND on
+  every `activeInterventions()` read; when entries are dropped the pruned
+  log is persisted immediately (test proves the key becomes `[]`).
+- Per-backend namespacing: key is `${STORAGE_PREFIX}${backendId}::interventions`
+  inside `createController` (same pattern as poll/expanded/auto-recover);
+  isolation test proves a second backend starts empty.
+
+### Rendering
+
+- Row badge: built per row from `interventionFor(row.id)`; since `render()`
+  re-runs `activeInterventions()` each time, the badge clears naturally on
+  age-out (new gap test with a Date-only fake clock). ISO timestamp on
+  `title` (test).
+- Per-project count: `interventionCountFor(project.name ?? project.id)`
+  matches by NAME because projects-mode rows carry no projectId; the sweep
+  resolves the name by scanning each project's coordinator+member row sets
+  and logs "Unassigned" for unassigned rows. Misattribution check (new gap
+  test): an entry naming a project absent from the board counts only in the
+  global line, never on a card. Two residual name-collision risks recorded
+  as RA-Q26/RA-Q27.
+- Global line: hidden entirely at zero (test); "↻ Auto-resumed: N (last: …)"
+  with `aria-expanded` + aria-label; expand toggle re-renders and shows the
+  compact list (title/project/relative time, ISO on hover) (test).
+
+## 3. QA gap tests added (this pass, test-only)
+
+`test/resume.test.js` — 3 tests appended to the #37 describe:
+
+1. An entry for a project the board no longer has counts in the global line
+   but attaches to no card (no misattribution).
+2. Restore caps a >50-entry persisted log at `INTERVENTION_LOG_MAX`.
+3. An entry that ages out live (Date-only fake clock) clears the row badge,
+   the card count and the line, and the pruned log is persisted as `[]`.
+   Note: with auto-recover left on, the double's static board makes the
+   sweep re-log the entry with the current fake Date on every refresh —
+   the test turns auto-recover off before the final age-out; this is a test
+   artefact, not app behaviour (a real backend would show the conversation
+   running again).
+
+## 4. Verification of the 14 coder tests
+
+All meaningful, none tautological: pure-helper tests assert concrete
+whitelist/dedupe/cap/TTL behaviour with junk inputs; the mount tests assert
+persisted log contents (ids, project name, parseable ISO), NOT-logged cases
+for manual and failed resumes, restore with junk, aged-out restore, badge
+text + ISO title, card count text, global line + expand/aria, backend
+isolation, and the dispose guard with a delayed response.
+
+## 5. Findings (v0.6.0)
+
+### Blocking
+
+**None.**
+
+### Risk-accepted (new)
+
+| ID | Finding | Disposition |
+|---|---|---|
+| RA-Q26 | Project attribution matches by NAME. Two projects with identical names would share counts; a project renamed after a restart leaves the entry counted under the old name (visible in the global line, attached to no card). | Cosmetic, self-heals with the 24h TTL; the log is a visibility aid, not an audit record. Accepted; a stable project-id field in the entry would fix it if ever needed. |
+| RA-Q27 | `interventionsExpanded` is component state, not persisted — the list collapses on every re-render/remount. | Deliberate-looking (unlike card expansion, which persists); harmless UX nit. Accepted. |
+
+### Carry-forward
+
+RA-Q1…RA-Q25, RA-S12 (resolved: auto-recover now skips coordinators by role,
+71a0ccf/f12adb0) unchanged.
+
+## 6. Notes for downstream stages
+
+- **security**: the log stores conversation titles + project names in
+  localStorage — same sensitivity class as the existing expanded/filter
+  keys; no new external calls; write path is the already-reviewed `/run`
+  POST guarded by auto && !disposed && generation.
+- **visual-review**: new DOM — `.as-interventions` (line container),
+  `.as-interventions-toggle` (button, aria-expanded), `.as-interventions-list`
+  (ul, hidden until expanded), `.as-interventions-item/-title/-project/-time`,
+  `.as-row-autoresumed` (row badge), `.as-card-autoresumed` (card count).
+  Harness state for a populated log: seed
+  `agent-status::v1::<backendId>::interventions` before mount.
+- **docs**: user-guide "Seeing when the app stepped in" matches verified
+  behaviour including the honest limitations (per-backend localStorage,
+  50-entry cap, 24h TTL, manual Resume not logged). No doc change needed.

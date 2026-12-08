@@ -648,4 +648,69 @@ describe("#37 intervention log (auto-recover visibility)", () => {
     await flushMany();
     expect(window.localStorage.getItem(logKey())).toBeNull();
   });
+
+  // QA gap tests (v0.6.0 pass) — project attribution edge cases, restore
+  // cap, and live age-out of the badge/line.
+
+  it("#37: an entry for a project the board no longer has still counts on no card (no misattribution)", async () => {
+    window.localStorage.setItem(
+      logKey(),
+      JSON.stringify([
+        entry({ conversationId: "gone-1", project: "Ghost Project" }),
+        entry({ conversationId: "keep-1", project: "CareLearn" }),
+      ]),
+    );
+    const { root } = await mount({ stoppedCount: 0 });
+    // The global line counts both entries…
+    expect(root.querySelector(".as-interventions-toggle").textContent).toContain("Auto-resumed: 2");
+    // …but only the card for a project that exists shows a count; a log
+    // entry naming a project absent from the board must not attach anywhere.
+    const counts = [...root.querySelectorAll(".as-card-autoresumed")];
+    expect(counts).toHaveLength(1);
+    expect(counts[0].textContent).toBe("1 auto-resume");
+  });
+
+  it("#37: restore caps a >50-entry persisted log at INTERVENTION_LOG_MAX", async () => {
+    const many = Array.from({ length: __test.INTERVENTION_LOG_MAX + 20 }, (_, i) =>
+      entry({ conversationId: `c${i}` }),
+    );
+    window.localStorage.setItem(logKey(), JSON.stringify(many));
+    const { root } = await mount({ stoppedCount: 0 });
+    expect(root.querySelector(".as-interventions-toggle").textContent).toContain(
+      `Auto-resumed: ${__test.INTERVENTION_LOG_MAX}`,
+    );
+  });
+
+  it("#37: an entry that ages out live clears the row badge, card count and line", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] }); // advance Date only; keep timers real
+    try {
+      const { root } = await mount({ stoppedCount: 1 });
+      const checkbox = root.querySelector(".as-auto-recover");
+      checkbox.checked = true;
+      checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+      await flushMany();
+      expect(root.querySelector(".as-row-autoresumed")).toBeTruthy();
+      expect(root.querySelector(".as-card-autoresumed")).toBeTruthy();
+      expect(root.querySelector(".as-interventions").hidden).toBe(false);
+      // Age the entry past the TTL, then trigger a re-render via refresh.
+      // (The double never changes board state, so the stopped conversation
+      // is re-logged by the sweep on every refresh with the current fake
+      // Date — age it out again and assert on the render where nothing
+      // re-logs it: auto-recover off.)
+      vi.advanceTimersByTime(__test.INTERVENTION_TTL_MS + 1000);
+      root.querySelector(".as-refresh").click();
+      await flushMany();
+      root.querySelector(".as-auto-recover").checked = false;
+      root.querySelector(".as-auto-recover").dispatchEvent(new Event("change", { bubbles: true }));
+      vi.advanceTimersByTime(__test.INTERVENTION_TTL_MS + 1000);
+      root.querySelector(".as-refresh").click();
+      await flushMany();
+      expect(root.querySelector(".as-row-autoresumed")).toBeNull();
+      expect(root.querySelector(".as-card-autoresumed")).toBeNull();
+      expect(root.querySelector(".as-interventions").hidden).toBe(true);
+      expect(window.localStorage.getItem(logKey())).toBe("[]");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
