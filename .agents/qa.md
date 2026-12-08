@@ -379,19 +379,18 @@ kept as-is; a trailing-newline fix was applied to the file.
 RA-Q1…RA-Q23 remain risk-accepted; none invalidated by #35/#36. RA-S12
 (security) is tracked in §5 below.
 
-## 5. RA-S12 — pending product decision (coordinator exclusion)
+## 5. RA-S12 — coordinator exclusion (RESOLVED 2026-12-08)
 
-The gap test "a stopped coordinator is never restarted by auto-recover"
-(FAILS against current code: the sweep restarts the stopped coordinator) is
-**kept UNCOMMITTED** in `test/resume.test.js`, annotated with a
-KNOWN-FAILING/RA-S12 comment, per the brief. It is NOT marked
-`it.fails`/`it.skip` because either would misrepresent one side of the
-pending decision. Consequences for others running `npx vitest run` on the
-committed tree: the committed suite is green (196/196 of the committed
-tests); the failure only appears in working trees that carry the uncommitted
-test. The user has been asked whether auto-recover should exclude
-coordinators by role; until that is answered, neither the test expectation
-nor the production code changes.
+The product owner approved excluding coordinators from the automatic sweep
+(manual Resume button unchanged — it can still resume a stopped coordinator).
+Implemented in `autoRecoverSweep` (extension.js): `if (row.isCoordinator)
+continue;` — automatic sweep skips coordinators by role; the manual Resume
+path is untouched. The previously-uncommitted gap test "a stopped coordinator
+is never restarted by auto-recover (guardrail: never coordinators)" is now
+committed with its KNOWN-FAILING annotation removed and passes as written
+(one fixture fix: the member row needed `execution_status: "stopped"` so the
+sweep had a restartable row, matching the test's intent). docs/user-guide.md
+now states auto-recover skips coordinators. Suite: 197/197 green.
 
 ## 6. Notes for downstream stages
 

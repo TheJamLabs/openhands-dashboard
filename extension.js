@@ -1109,14 +1109,17 @@ function createController(host, root, storage) {
   }
 
   // Auto-recover sweep (#35): called after every successful refresh while the
-  // toggle is on. Collects stopped rows (coordinator + members + unassigned)
-  // and restarts up to RESUME_MAX_PER_TICK of them.
+  // toggle is on. Collects stopped rows (members + unassigned) and restarts
+  // up to RESUME_MAX_PER_TICK of them. Coordinators are excluded by role
+  // (RA-S12): the automatic sweep never restarts them; the manual Resume
+  // button can still resume a stopped coordinator.
   function autoRecoverSweep() {
     if (!autoRecover || disposed || !snapshot) return;
     const rows = allRowsOf(snapshot);
     let started = 0;
     for (const row of rows) {
       if (started >= RESUME_MAX_PER_TICK) break;
+      if (row.isCoordinator) continue; // RA-S12: auto-recover skips coordinators
       if (row.executionStatus !== "stopped") continue;
       if (resumeInFlight.has(row.id)) continue;
       if (Date.now() < (resumeCooldown.get(row.id) ?? 0)) continue;

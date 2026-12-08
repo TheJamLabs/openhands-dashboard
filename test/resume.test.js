@@ -362,6 +362,60 @@ describe("#35 auto-recover toggle", () => {
     unregister();
   });
 
+  // QA gap tests (v0.4.0 pass) — coordinator exclusion by flag, manual
+  // click while auto-recover is off, and the cap applying to auto only.
+
+  it("a stopped coordinator is never restarted by auto-recover (guardrail: never coordinators)", async () => {
+    const projectId = projectsFixture.projects[0].id;
+    const base = convFixtureBase;
+    const body = {
+      project_id: projectId,
+      coordinator: {
+        ...base.coordinator,
+        conversation_id: `${projectId}-coord`,
+        execution_status: "stopped",
+      },
+      conversations: [
+        // Stopped member: the sweep must restart it.
+        {
+          ...base.conversations[0],
+          conversation_id: `${projectId}-m0`,
+          execution_status: "stopped",
+        },
+      ],
+    };
+    const double = createHostDouble({
+      routes: [
+        routes.json("/api/projects", projectsFixture),
+        routes.json(`/api/projects/${projectId}/conversations`, body),
+        {
+          match: (req) => req.method === "POST" && /\/run$/.test(req.path),
+          respond: () => ({}),
+        },
+      ],
+    });
+    const unregister = activate(double.host);
+    const dispose = await double.mountPage("status", container);
+    await vi.waitFor(() => expect(container.querySelector(".as-card")).toBeTruthy());
+    await flushMany();
+    const root = container.querySelector(".agent-status-root");
+    root.querySelector(".as-card-toggle").click();
+
+    // Auto-recover on: only the stopped member is restarted — never the
+    // coordinator (docs/user-guide.md "It never touches coordinators").
+    const checkbox = root.querySelector(".as-auto-recover");
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+    await flushMany();
+    const posts = double.requests.filter((r) => r.method === "POST");
+    expect(posts).toHaveLength(1);
+    // RA-S12 resolved: the sweep excludes coordinators by role.
+    expect(posts[0].pathname).toBe(`/api/conversations/${projectId}-m0/run`);
+
+    dispose();
+    unregister();
+  });
+
   it("manual Resume works while auto-recover is off", async () => {
     const { root, resumeCalls } = await mount({ stoppedCount: 1 });
     expect(root.querySelector(".as-auto-recover").checked).toBe(false);
