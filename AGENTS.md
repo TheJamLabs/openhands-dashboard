@@ -40,6 +40,10 @@ Dev deps only: vitest + jsdom (`npm test`).
   `**/test/fixtures/project-conversations.json` (see .agents/visual-review.md capture gaps).
 - Serve repo root on a port (e.g. `python3 -m http.server 8077`) for the harness.
 
+## Workflow-template gotchas (round 8, #39)
+- The workflow editor has two action sets: setup (Done) vs edit (Reset to default / Delete workflow). Which one renders depends on `wfSavedThisMount` (blob found in storage at first read) vs a draft built in this mount — persisting a from-scratch draft on first Add stage does NOT make it "saved". Keep this distinction when touching renderWorkflow.
+- Template drafts carry `tpl*` stage ids; that prefix is the "unconfirmed" marker. Confirm paths (Use default / Done) re-id via newStageId(); close-without-confirm deletes the draft.
+
 ## Pipeline state
 Round 7 (v0.7.0, #38 PR-review waiting flag): bounded event scan of stopped
 conversations (GET /events/search), additive global chip + card badge + row
