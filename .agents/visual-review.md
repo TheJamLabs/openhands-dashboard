@@ -36,7 +36,10 @@ issue #38 acceptance criteria and the standing visual contract; 0 Blocking, 2 ne
 risk-accepted (RA-25R…RA-26R). Summary-region purity, hidden-at-zero, phone-390 wrap and
 gold confinement all verified. See "Round 6" section at end.**
 
-**Round-7 verdict (v0.8.0 default workflow template, 2026-12-08): REWORK — 1 Blocking
+**Round-7 verdict (v0.8.0 default workflow template, 2026-12-08): REWORK → PASS on
+re-verify (coder fix c50ced5). VB-3 RESOLVED — "Use default" now renders the gold
+primary recipe (computed-style + pixel verified, capture 39); 0 open Blocking. See
+"Round 7" section at end.** Original finding: 1 Blocking
 (VB-3, RESOLVED by coder fix round — see Findings), 1 new risk-accepted (RA-27R). The #39 template's primary action "Use default"
 carries `class="as-wf-mini as-wf-primary"` but `.as-wf-mini` (extension.js:329) is defined
 after `.as-wf-primary` (extension.js:306) at equal specificity, so the button renders as a
@@ -674,7 +677,7 @@ cascade resolution (matched rules + computed style), which is stronger than a pi
 judgment: it proves the gold properties are not applied, independent of font/emoji
 capture quirks.
 
-### Round-7 verdict
+### Round-7 verdict (initial)
 
 **REWORK — 1 Blocking finding (VB-3), 1 new risk-accepted item (RA-27R).** The #39
 default-template surfaces are functionally correct (8-stage pre-population, hint copy,
@@ -684,3 +687,37 @@ overrides `.as-wf-primary` in the cascade (extension.js:306 vs :329). This viola
 primary-action visual contract (design.md C4 / DESIGN.md one-primary rule) and should be
 fixed by the coder before this round closes. Cumulative: VB-1/VB-2 closed (round 1),
 VB-3 open (round 7); RA-1…RA-6 + RA-7R…RA-26R + RA-27R risk-accepted.
+
+### Round-7 re-verify (coder fix c50ced5, 2026-12-08)
+
+Fix under review: commit `c50ced5` — added the two-class rule
+`.as-wf-mini.as-wf-primary` (extension.js:339–343, defined after both single-class
+rules at :306/:329, so its 0-2 specificity beats the 0-1 rules regardless of order)
+restoring the gold recipe; plus a matching `:disabled` rule (:344). Same commit
+carries the QA-side RA-Q30/RA-Q31 fixes (wfSavedThisMount marking, wfTemplateDismissed
+clearing) — no additional UI surface expected or observed.
+
+| # | Re-verify check | Result | Evidence |
+|---|-----------------|--------|----------|
+| R1 | VB-3: "Use default" gold primary restored | **RESOLVED** | Live-harness computed style (1280×900 and 390×844): `background: rgb(201,185,116)` (#C9B974), `color: rgb(11,14,20)` (on-primary), `min-height: 32px`, `font-size: 13px`, `font-weight: 600`, transparent 1px border, rect 110×32. On-primary-on-gold contrast 9.82:1 (AAA). |
+| R2 | Other template-editor buttons remain secondary | **PASS** | 27 non-primary `as-wf-mini` buttons (Add stage, Start from scratch, Done, Remove, ↑, ↓, Set as stage, Mark stage done): all compute to `background: rgb(33,37,47)` (surface), `min-height: 28px` — single distinct background, no leakage. |
+| R3 | Gold confinement (C4) — no new violations | **PASS** | DOM gold-background inventory per state: `workflow-template` = exactly 2 elements (Refresh + "Use default" primary); `workflow-active` = Refresh + "Start next stage: Build" (pre-existing RA-14R card-scoped primary); `ready` = Refresh only. Gold is confined to Refresh + primary actions — the contract's intent. Pixel: fresh fullPage capture 39 (1280×2713) shows exactly 2 gold bands — y24–59 x808–927 (header Refresh, 3836 px) and y1543–1574 x241–351 ("Use default", 2983 px); zero elsewhere. |
+| R4 | Phone-390 no regression | **PASS** | At 390×844: "Use default" gold with identical computed style, rect x129 w110 h32 (right edge 239.5 < 390); `scrollWidth === clientWidth === 390`. |
+| R5 | Summary purity + C1–C10 regressions | **PASS** | `.as-summary` children still exactly 5 × `as-chip` in all three probed states; dark theme, chips, tints, focus rule, density, deep-links unchanged (fix diff touches only the STYLES string's two new rules + two controller lines; no other DOM/CSS surface altered). |
+| R6 | Suite | **PASS** | 242/242 green (10 files) at HEAD c50ced5. |
+
+Capture note: coder's capture 38 (`38-vb3-use-default.png`, 1280×900 viewport) is a
+fold-height shot whose gold inventory shows only the header Refresh band (y24–59) — the
+editor's action row sits below the fold at y1543. Re-shot fullPage as
+`39-vb3-verified.png` (1280×2713) which captures both gold bands; the button's gold
+rendering is proven by both the fullPage pixels and the computed-style probe.
+
+### Round-7 verdict (final, after re-verify)
+
+**PASS — 0 open Blocking.** VB-3 resolved by coder fix c50ced5 (two-class
+`.as-wf-mini.as-wf-primary` rule, extension.js:339–343): "Use default" renders the gold
+primary recipe (computed-style + pixel verified, captures 38/39), all other mini buttons
+remain secondary, gold stays confined to Refresh + primary actions, phone-390 and
+C1–C10 regressions clean, suite 242/242 green. RA-27R (28px inline controls) remains
+risk-accepted. Cumulative: VB-1/VB-2 closed (round 1), VB-3 closed (round 7 re-verify);
+RA-1…RA-6 + RA-7R…RA-26R + RA-27R risk-accepted.
