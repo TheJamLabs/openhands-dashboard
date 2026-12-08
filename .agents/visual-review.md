@@ -24,6 +24,12 @@ acceptance criteria and the standing visual contract; 0 Blocking, 4 new risk-acc
 (RA-10R…RA-13R). Capture 19 re-shot clean (scrollbar artifact removed). See "Round 3"
 section at end.**
 
+**Round-5 verdict (v0.6.0 intervention log, 2026-12-08): PASS — global expandable
+"Auto-resumed" line, row badge and card count badge verified against issue #37 acceptance
+criteria and the standing visual contract; 0 Blocking, 3 new risk-accepted (RA-22R…RA-24R).
+Fresh retry of the stalled attempt; gold-confinement "second gold element" hypothesis
+disproved (it was the Refresh button). See "Round 5" section at end.**
+
 ## Method
 
 Evidence-based, two tracks:
@@ -437,3 +443,69 @@ raw-status intact). Kickoff-pending disabled state verified pixel-wise. Cumulati
 VB-1/VB-2 closed (round 1), RA-1…RA-6 + RA-7R…RA-9R + RA-10R…RA-13R + RA-14R…RA-21R
 risk-accepted. Capture gap: no vision-capable model in this session — all judgment via
 numeric pixel/DOM/computed-style analysis (documented per skill fallback path).
+
+---
+
+## Round 5 — v0.6.0 auto-recover intervention log (#37, commit 529ea61)
+
+Stage: visual-reviewer (fresh retry of the stalled attempt). Date: 2026-12-08.
+Inputs: `.agents/design.md` §6 (C1–C10), `DESIGN.md`, captures 30 (`30-auto-resume.png`,
+1280×1727), 31 (`31-auto-resume-expanded.png`, 1280×1791), 32 (`32-auto-resume-phone.png`,
+390×2365), `.agents/qa.md` v0.6.0, `.agents/security.md` v0.6.0, `.agents/implementation.md`
+round-6. Harness states `auto-resume` / `auto-resume-expanded` seed the intervention log
+with auto-recover OFF. No production code modified by this stage.
+
+**Round-5 verdict: PASS — 0 Blocking, 3 new risk-accepted (RA-22R…RA-24R).** The v0.6.0
+intervention-log surfaces (global expandable line, row badge, card count badge) meet the
+standing visual contract; C1–C10 regressions all verified pixel + DOM + computed-style.
+
+### New v0.6.0 elements reviewed
+
+| Element | Class | Where |
+|---|---|---|
+| Global intervention line | `.as-interventions` + `.as-interventions-toggle` | between summary bar and filter bar |
+| Row badge | `.as-row-autoresumed` ("↻ auto-resumed Xm ago") | appended after `.as-row-time` in each affected row |
+| Card count badge | `.as-card-autoresumed` ("↻ auto-resumed" + N) | project card header |
+
+### C1–C10 verdict table (v0.6.0)
+
+| # | Criterion | Verdict | Evidence |
+|---|---|---|---|
+| C1 | Glance test: needs/stalled chips the only tinted elements | **PASS** | Intervention line is a single dim line; no new tinted fills. Summary chips unchanged (tint scoped to needs/stalled count>0, extension.js:1643). |
+| C2 | Every bucket chip shows emoji dot + label + count | **PASS** | DOM audit: summary chips carry emoji codepoints (🔴🟠🟢🔵⚪⚫, `.as-chip-emoji` span, extension.js:1658); row chips (🔵Idle etc.) and badges (↻) carry emoji. Monochrome rendering of the summary 🔴 in headless capture is the **known Round-0 capture-environment gap** (no emoji font; RA-V1), not a UI defect — row 🔵 renders in colour (25,118,210) in the same capture. |
+| C3 | Bucket colours match token palette | **PASS** | Unchanged from Round 4; no new bucket colours introduced. |
+| C4 | Gold confined to the single dominant action | **PASS** | Gold band inventory: desktop capture 30 gold = Refresh only (3,812 px, y24–59 x808–927); phone capture 32 gold = Refresh only (3,823 px, y118–153 x16–135). DOM-identified the gold element as `.as-refresh` ("Refresh now"). The intervention toggle is surface-styled (fill [33,37,47], **0 gold px** in all three captures). An earlier "second gold element" read was a misidentification of the Refresh button fill — disproved by DOM + re-shoot. |
+| C5 | Tinted needs-you/stalled rows | **PASS** | Unchanged; intervention rows are not re-tinted. |
+| C6 | Phone tap targets ≥36px house rhythm | **risk-accepted (RA-22R)** | Toggle `min-height: 28px` (measured rect h=28 on 390px viewport). Under the 36px house rhythm but WCAG 2.5.8 AA minimum (24px) met — same standing inline-secondary pattern as RA-11R (Clear) / RA-20R (Resume/wf-mini). |
+| C7 | Keyboard focus indicators | **PASS** | Toggle receives the global `:focus-visible` ring (extension.js:101–103): computed `outline: color(srgb 1 1 1 / 0.6) solid 2px`, `outline-offset: 2px` on `.focus()`. No per-element override. |
+| C8 | Truncation notice | **PASS** | Unchanged; intervention log is bounded (≤50, 24h TTL) with no truncation UI surface. |
+| C9 | Empty/loading/error/stale states | **PASS** | `renderInterventions` early-returns when the log is empty — the line is hidden entirely (no empty-state artifact). The nine §5 states (01–09) unaffected. |
+| C10 | Raw status adjacency | **PASS** | Row DOM order verified: `as-row-title, as-row-bucket, as-row-status (.as-row-status mono), as-row-time, [as-row-autoresumed], [as-resume]`. The raw status stays adjacent to the bucket chip; the intervention badge is appended after the time, not interleaved. |
+
+### Round-5 findings
+
+| # | Screen | Finding | Evidence | Class |
+|---|---|---|---|---|
+| RA-22R | 32, computed | `.as-interventions-toggle` is `min-height: 28px` — under the 36px control height used by header controls (Refresh, poll select). WCAG 2.5.8 AA minimum (24px) is met. Same 28px inline-secondary pattern as RA-11R (Clear) and RA-20R (Resume/wf-mini). | DOM rect h=28 on 390px viewport; CSS `.as-interventions-toggle` min-height 28px. | risk-accepted (standing pattern) |
+| RA-23R | 30, computed | `.as-interventions-time` uses `--as-text-dim` (#7E8A9E) at 4.39:1 on surface — marginally under AA 4.5:1 for 12px text. Identical to RA-8R (last-active line), RA-12R (search placeholder), RA-18R (wf-progress/note/hint): the dim token is the standing design-system value used at 10+ sites; this is a secondary timestamp, not primary content. | computed ratio; token usage grep. | risk-accepted (standing token) |
+| RA-24R | 30, computed | `.as-interventions-toggle` border uses the resolved-bucket 26% blend (#A3B0C4 at 26% over surface → ~(67,73,86)) at 2.02:1 against surface — under WCAG 1.4.11's 3:1 for UI-component boundaries. Same standing border treatment as RA-10R (filter controls) and RA-19R (wf-edit/mini/resume); the control carries a ≥28px hit area and the global focus ring. | computed border blend; token grep. | risk-accepted (standing token) |
+
+### Round-5 capture-gap note
+
+Carry-forward from Round 0: the headless capture environment has **no colour emoji font**
+(`fc-list` shows 8 system fonts, 0 emoji). The summary-chip emoji dots therefore render as
+monochrome glyphs in captures 30–32 even though the emoji codepoints are present in the DOM
+(authoritative). Row bucket emoji (🔵) do render in colour in these captures, confirming the
+gap is font-coverage-specific, not a rendering bug. Per the skill fallback path, emoji
+presence was verified via **DOM codepoint audit** rather than pixels. No vision-capable model
+was available this session; all judgment via numeric pixel/DOM/computed-style analysis.
+
+### Round-5 verdict
+
+**PASS.** The v0.6.0 auto-recover intervention-log surfaces meet the standing visual
+contract; 0 new Blocking findings, 3 new risk-accepted items (RA-22R…RA-24R). C1–C10
+regressions all verified: gold confined to Refresh (toggle surface-styled, DOM-identified),
+summary-chip emoji present in DOM (capture-env font gap carry-forward), focus ring on the
+new toggle, raw-status adjacency intact, empty-log line hidden, no phone overflow
+(scrollWidth 390 = clientWidth 390). Cumulative: VB-1/VB-2 closed (round 1), RA-1…RA-6 +
+RA-7R…RA-9R + RA-10R…RA-13R + RA-14R…RA-21R + RA-22R…RA-24R risk-accepted.
