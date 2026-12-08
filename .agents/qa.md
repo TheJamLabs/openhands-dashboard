@@ -678,7 +678,7 @@ passed.
 ## 1. Runs
 
 - Baseline at 73cd942: 238/238 green; validator passed.
-- After this pass: **242/242 green** (5 QA gap tests added); validator passed.
+- After this pass: **242/242 green** (4 QA gap tests added); validator passed.
 
 ## 2. Code-path review
 
@@ -744,7 +744,7 @@ path → `wfTemplateDismissed.delete(projectId)` alongside
 
 ## 3. QA gap tests added (this pass, test-only)
 
-`test/workflow.test.js` — 5 tests appended (inside "#36 QA gaps"):
+`test/workflow.test.js` — 4 tests appended (inside "#36 QA gaps"):
 
 1. From-scratch draft saved then edited shows the setup action set —
    documents RA-Q30 (Done present, Reset to default absent; stored
