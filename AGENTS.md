@@ -21,6 +21,8 @@ Dev deps only: vitest + jsdom (`npm test`).
 - Screenshots live in `.agents/screenshots/` (15 PNGs, 01–15).
 
 ## Gotchas
+- Host-double route `match` predicates get `request.path` WITHOUT the query string; match query-bearing paths via `request.pathname` (e.g. `endsWith("/events/search")` on `path` silently never matches).
+- `routes.json(path, body)` treats a function body as `respond(record)` — do NOT invoke it at setup or the body freezes.
 - `write_artifact` only accepts paths inside the conversation workspace.
 - Commit messages with `Closes #NN` auto-close issues on push to main.
 - Project board "agent-status delivery" is project number 8 (id PVT_kwHOABMxus4Bu3Uz);
@@ -39,6 +41,10 @@ Dev deps only: vitest + jsdom (`npm test`).
 - Serve repo root on a port (e.g. `python3 -m http.server 8077`) for the harness.
 
 ## Pipeline state
+Round 7 (v0.7.0, #38 PR-review waiting flag): bounded event scan of stopped
+conversations (GET /events/search), additive global chip + card badge + row
+marker; suite 227 green (10 files); screenshots 33–35; issue #38 closed,
+board Done.
 `.agents/pipeline.md` is the ledger. Initial delivery complete (coder/QA/security/
 visual/devops/documentation/hindsight/reporter). Post-delivery feedback round v0.2.0:
 coder (#32 last-activity + #33 repo badge & agent progress bar, 101→119 tests),
