@@ -11,6 +11,14 @@ function boardHost(options = {}) {
   // The shared fixture stands in for each project's members, with ids
   // namespaced per project so cross-project dedupe never masks a bug.
   const base = convFixtureBase;
+  // #38 PR scan: empty event pages by default so the bounded scan does not
+  // perturb request-count assertions in the shell/poll tests. Tests that
+  // exercise the scan supply their own routes via extraRoutes (first match
+  // wins) or override this via options.eventsFn.
+  const eventsRoute = options.eventsRoute ?? {
+    match: (req) => req.method === "GET" && req.path.endsWith("/events/search"),
+    respond: () => ({ items: [], next_page_id: null }),
+  };
   const projectRoutes = projectsFixture.projects.map((project) =>
     routes.json(`/api/projects/${project.id}/conversations`, (options.conversationsFn ?? (() => options.conversations ?? {
       ...base,
@@ -31,15 +39,21 @@ function boardHost(options = {}) {
   );
   return createHostDouble({
     routes: [
+      ...(options.extraRoutes ?? []),
       routes.json("/api/projects", options.projects ?? projectsFixture),
       ...projectRoutes,
-      ...(options.extraRoutes ?? []),
+      eventsRoute, // #38: default empty event pages (see boardHost)
     ],
     ...options.hostOptions,
   });
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+// #38: the bounded PR event scan adds GETs on top of the data requests;
+// poll-loop tests assert on data requests only.
+const dataRequestCount = (double) =>
+  double.requests.filter((r) => !r.path.includes("/events/search")).length;
 
 let container;
 beforeEach(() => {
@@ -85,7 +99,9 @@ describe("WL-11: page shell, summary bar, cards, rows", () => {
     const total = chipCounts.reduce((sum, count) => sum + count, 0);
     // 12 projects × (coordinator + 3 members); coordinator counted exactly once
     expect(total).toBe(projectsFixture.projects.length * 4);
-    expect(double.requests.length).toBe(1 + projectsFixture.projects.length);
+    // Data requests only: #38 adds bounded event-page GETs on top.
+    const dataRequests = double.requests.filter((r) => !r.path.includes("/events/search"));
+    expect(dataRequests.length).toBe(1 + projectsFixture.projects.length);
   });
 
   it("VB-1: every summary chip carries its bucket emoji dot, in dot-label-count order", async () => {
@@ -403,10 +419,10 @@ describe("WL-13: controller — poll loop, controls, persistence", () => {
 
   it("self-reschedules: a tick after the interval triggers another fetch", async () => {
     const { root, double, dispose } = await mountBoard();
-    const before = double.requests.length;
+    const dataRequestCountBefore = dataRequestCount(double);
     vi.advanceTimersByTime(15000);
     await flush();
-    expect(double.requests.length).toBe(before + 1 + projectsFixture.projects.length);
+    expect(dataRequestCount(double)).toBe(dataRequestCountBefore + 1 + projectsFixture.projects.length);
     expect(root.querySelector(".as-updated").textContent).toMatch(/every 15s/);
     dispose();
   });
@@ -435,14 +451,14 @@ describe("WL-13: controller — poll loop, controls, persistence", () => {
     const select = root.querySelector(".as-poll-select");
     select.value = "0";
     select.dispatchEvent(new Event("change"));
-    const before = double.requests.length;
+    const before = dataRequestCount(double);
     vi.advanceTimersByTime(120000);
     await flush();
-    expect(double.requests.length).toBe(before); // no ticks
+    expect(dataRequestCount(double)).toBe(before); // no ticks
 
     root.querySelector(".as-refresh").click();
     await flush();
-    expect(double.requests.length).toBe(before + 1 + projectsFixture.projects.length);
+    expect(dataRequestCount(double)).toBe(before + 1 + projectsFixture.projects.length);
     dispose();
   });
 
@@ -450,22 +466,22 @@ describe("WL-13: controller — poll loop, controls, persistence", () => {
     const { double, dispose } = await mountBoard();
     Object.defineProperty(document, "hidden", { value: true, configurable: true });
     document.dispatchEvent(new Event("visibilitychange"));
-    const before = double.requests.length;
+    const before = dataRequestCount(double);
     vi.advanceTimersByTime(60000);
     await flush();
-    expect(double.requests.length).toBe(before); // paused
+    expect(dataRequestCount(double)).toBe(before); // paused
 
     Object.defineProperty(document, "hidden", { value: false, configurable: true });
     document.dispatchEvent(new Event("visibilitychange"));
     await flush();
-    expect(double.requests.length).toBe(before + 1 + projectsFixture.projects.length);
+    expect(dataRequestCount(double)).toBe(before + 1 + projectsFixture.projects.length);
     dispose();
     delete document.hidden;
   });
 
   it("single-flight: overlapping refresh clicks never double-fetch", async () => {
     const { double, dispose } = await mountBoard();
-    const before = double.requests.length;
+    const before = dataRequestCount(double);
     const button = container.querySelector(".as-refresh");
     button.click();
     button.click();
@@ -473,7 +489,7 @@ describe("WL-13: controller — poll loop, controls, persistence", () => {
     expect(button.disabled).toBe(true); // disabled while running
     await flush();
     await flush();
-    expect(double.requests.length).toBe(before + 1 + projectsFixture.projects.length);
+    expect(dataRequestCount(double)).toBe(before + 1 + projectsFixture.projects.length);
     expect(button.disabled).toBe(false);
     dispose();
   });

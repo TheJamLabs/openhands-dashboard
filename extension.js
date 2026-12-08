@@ -256,6 +256,19 @@ const STYLES = `
   border: 1px solid color-mix(in srgb, var(--as-bucket-resolved) 26%, transparent);
   font-size: 12px; color: var(--as-text-secondary);
 }
+/* PR-waiting heuristic (#38) */
+.as-chip.as-pr-waiting { border-color: color-mix(in srgb, var(--as-bucket-needs) 22%, transparent); }
+.as-card-pr-waiting {
+  padding: 2px 8px; border-radius: 999px; white-space: nowrap;
+  border: 1px solid color-mix(in srgb, var(--as-bucket-needs) 30%, transparent);
+  background: color-mix(in srgb, var(--as-bucket-needs) 10%, var(--as-surface));
+  font-size: 12px; color: var(--as-text-secondary);
+}
+.as-row-pr {
+  padding: 2px 8px; border-radius: 999px; white-space: nowrap;
+  border: 1px solid color-mix(in srgb, var(--as-bucket-needs) 26%, transparent);
+  font-size: 11px; color: var(--as-text-secondary);
+}
 .as-interventions { display: flex; flex-direction: column; gap: 6px; }
 .as-interventions[hidden] { display: none; }
 .as-interventions-toggle {
@@ -999,6 +1012,80 @@ function countRows(rows) {
   return counts;
 }
 
+// ---------------------------------------------------------------------------
+// PR-waiting heuristic (#38) — additive flag, NOT a new attention bucket.
+// A project is flagged "Waiting for PR" when one of its conversations posted
+// a GitHub PR link in its recent events AND that conversation is no longer
+// running (idle/finished — the agent posted the PR and stopped on it).
+// Simple by design (user-approved): false positives/negatives are accepted
+// and documented. Events come from GET /api/conversations/{id}/events/search
+// (agent-server 1.66.0 event_router: {items: [...], next_page_id}); entries
+// are scanned tolerantly (any string field, incl. nested, is regexed).
+// ---------------------------------------------------------------------------
+
+const PR_URL_RE = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/;
+const PR_SCAN_LIMIT = 50; // events fetched per conversation per scan
+const PR_SCAN_MAX_PER_TICK = 10; // guardrail: bounded fan-out per refresh tick
+const PR_SCAN_INTERVAL_MS = 60_000; // re-check a cached conversation at most this often
+
+function extractPrLinks(text) {
+  if (typeof text !== "string") return [];
+  const links = [];
+  const re = new RegExp(PR_URL_RE.source, "g");
+  let match;
+  let guard = 0;
+  while ((match = re.exec(text)) !== null && links.length < 3) {
+    const link = match[0];
+    if (!links.includes(link)) links.push(link);
+    if (++guard > text.length) break; // pathological-input guard
+  }
+  return links;
+}
+
+function scanEventsForPr(body) {
+  // Tolerant of shape variation: {items: [...]} (real shape), {events: [...]},
+  // or a bare array. Entries are scanned recursively — PR links ride in
+  // nested fields (action.message, observation, tool-call args, …) whose
+  // exact shape varies across agent-server versions.
+  const list = Array.isArray(body)
+    ? body
+    : isPlainObject(body)
+      ? (Array.isArray(body.items) ? body.items : Array.isArray(body.events) ? body.events : [])
+      : [];
+  const links = [];
+  const seen = new Set();
+  function walk(value, depth) {
+    if (links.length >= 3 || depth > 6) return;
+    if (typeof value === "string") {
+      for (const link of extractPrLinks(value)) {
+        if (!seen.has(link)) {
+          seen.add(link);
+          links.push(link);
+        }
+      }
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) walk(item, depth + 1);
+      return;
+    }
+    if (isPlainObject(value)) {
+      for (const nested of Object.values(value)) walk(nested, depth + 1);
+    }
+  }
+  for (const entry of list) walk(entry, 0);
+  return links;
+}
+
+function prScanCandidates(rows) {
+  // Only conversations that have stopped working: idle or finished. Running
+  // conversations are still mid-task, so their PR links are not "waiting".
+  return rows.filter((row) => {
+    const status = row.executionStatus;
+    return status === "idle" || status === "finished";
+  });
+}
+
 function allRowsOf(snapshot) {
   const rows = [...snapshot.unassigned];
   for (const project of snapshot.projects) {
@@ -1248,6 +1335,83 @@ function createController(host, root, storage) {
   // up to RESUME_MAX_PER_TICK of them. Coordinators are excluded by role
   // (RA-S12): the automatic sweep never restarts them; the manual Resume
   // button can still resume a stopped coordinator.
+  // PR-waiting scan (#38): in-memory cache keyed by conversationId.
+  // Entry: { checkedAt, updatedAt, links } — links [] means "scanned, none".
+  const prCache = new Map();
+  let prScanInFlight = new Set();
+  let prWaiting = new Map(); // projectId -> [{conversationId, title, link}]
+
+  function prScanDue(row) {
+    const cached = prCache.get(row.id);
+    if (!cached) return true;
+    if (cached.updatedAt !== (row.updatedAt ?? null)) return true; // conversation moved
+    return Date.now() - cached.checkedAt >= PR_SCAN_INTERVAL_MS;
+  }
+
+  async function prScanConversation(row) {
+    prScanInFlight.add(row.id);
+    let links = null;
+    try {
+      const body = await requestJson(
+        host,
+        `/api/conversations/${encodeURIComponent(row.id)}/events/search?limit=${PR_SCAN_LIMIT}`,
+      );
+      links = scanEventsForPr(body);
+    } catch {
+      // Degrade silently: endpoint missing/404/network — no flag, no error UI.
+      links = null;
+    }
+    if (disposed) return;
+    if (links !== null) {
+      prCache.set(row.id, { checkedAt: Date.now(), updatedAt: row.updatedAt ?? null, links });
+    }
+    prScanInFlight.delete(row.id);
+    recomputePrWaiting();
+    render(); // flag appears when data arrives; never blocks the main render
+  }
+
+  function recomputePrWaiting() {
+    if (!snapshot || snapshot.mode !== "projects") return;
+    const waiting = new Map();
+    for (const project of snapshot.projects) {
+      const rows = [];
+      if (project.coordinator) rows.push(project.coordinator);
+      rows.push(...project.members);
+      const found = [];
+      for (const row of rows) {
+        if (!prScanCandidates([row]).length) continue; // running/stopped/etc.
+        const cached = prCache.get(row.id);
+        if (cached && cached.links.length > 0) {
+          found.push({ conversationId: row.id, title: row.title, link: cached.links[0] });
+        }
+      }
+      if (found.length > 0) waiting.set(project.id, found);
+    }
+    prWaiting = waiting;
+  }
+
+  function prScanSweep() {
+    if (disposed || !snapshot || snapshot.mode !== "projects") return;
+    let budget = PR_SCAN_MAX_PER_TICK;
+    for (const project of snapshot.projects) {
+      const rows = [];
+      if (project.coordinator) rows.push(project.coordinator);
+      rows.push(...project.members);
+      for (const row of rows) {
+        if (!prScanCandidates([row]).length) continue; // running/stopped/etc.
+        const cached = prCache.get(row.id);
+        if (cached && cached.links.length > 0) continue; // already flagged
+        if (cached && !prScanDue(row)) continue; // cached miss, still fresh
+        if (prScanInFlight.has(row.id)) continue;
+        if (budget > 0) {
+          budget -= 1;
+          prScanConversation(row); // async; flag appears on arrival
+        }
+      }
+    }
+    recomputePrWaiting();
+  }
+
   function autoRecoverSweep() {
     if (!autoRecover || disposed || !snapshot) return;
     // In projects mode rows carry no projectId, so resolve the project name
@@ -1491,6 +1655,17 @@ function createController(host, root, storage) {
     summary.setAttribute("role", "region");
     summary.setAttribute("aria-label", "Global status counts");
 
+    // PR-waiting count (#38): projects whose agents posted a PR and stopped.
+    // Additive to the attention buckets — kept OUT of the summary region so
+    // the bucket chips stay the only children there; hidden when zero.
+    const prChip = el("span", "as-chip as-pr-waiting");
+    prChip.hidden = true;
+    prChip.title =
+      "Projects with a conversation that posted a GitHub PR and is no longer running (heuristic — may miss or over-count)";
+    prChip.append(el("span", "as-chip-emoji", "⏳"));
+    prChip.append(el("span", null, "PR review"));
+    prChip.append(el("span", "as-chip-count", "0"));
+
     // Intervention line (#37): global count of recent auto-recover restarts
     // plus a compact expandable list. Hidden entirely when the log is empty.
     const interventionLine = el("div", "as-interventions");
@@ -1564,7 +1739,7 @@ function createController(host, root, storage) {
     const content = el("div", "as-cards");
     const footer = el("footer", "as-footer");
 
-    root.append(header, staleBanner, truncationBanner, flagOffBanner, summary, interventionLine, filterBar, content, footer);
+    root.append(header, staleBanner, truncationBanner, flagOffBanner, summary, prChip, interventionLine, filterBar, content, footer);
 
     refreshButton.addEventListener("click", () => {
       refresh();
@@ -1599,7 +1774,7 @@ function createController(host, root, storage) {
 
     const dom = {
       header, updatedLine, refreshButton, pollSelect, autoCheckbox, staleBanner,
-      truncationBanner, flagOffBanner, summary, interventionLine, interventionToggle,
+      truncationBanner, flagOffBanner, summary, prChip, interventionLine, interventionToggle,
       interventionList, filterBar, statusSelect, searchInput,
       sortSelect, filterIndicator, filterIndicatorText, clearButton, content, footer,
     };
@@ -1665,6 +1840,16 @@ function createController(host, root, storage) {
   // Intervention line (#37): "Auto-resumed: N (last: Xm ago)" with a compact
   // expandable list of recent entries. Hidden entirely when the log is empty;
   // entries age out after INTERVENTION_TTL_MS.
+  function renderPrChip() {
+    const count = prWaiting.size;
+    dom.prChip.hidden = count === 0;
+    dom.prChip.querySelector(".as-chip-count").textContent = String(count);
+    dom.prChip.setAttribute(
+      "aria-label",
+      count === 0 ? "No projects waiting for PR review" : `${count} project${count === 1 ? "" : "s"} waiting for PR review`,
+    );
+  }
+
   function renderInterventions() {
     const entries = activeInterventions();
     if (entries.length === 0) {
@@ -1772,6 +1957,19 @@ function createController(host, root, storage) {
       rowEl.append(badge);
     }
 
+    // PR-posted marker (#38): this conversation posted a PR and is no longer
+    // running. Cheap: pure cache lookup, no extra requests.
+    for (const [pid, entries] of prWaiting) {
+      void pid;
+      const hit = entries.find((w) => w.conversationId === row.id);
+      if (hit) {
+        const marker = el("span", "as-row-pr", "⏳ PR posted");
+        marker.title = hit.link;
+        rowEl.append(marker);
+        break;
+      }
+    }
+
     // Resume button (#35): stopped conversations only. The app's sole write
     // path; pending state is reflected via aria-busy + disabled.
     if (row.executionStatus === "stopped") {
@@ -1850,6 +2048,18 @@ function createController(host, root, storage) {
       );
       countEl.title = "Times the app's auto-recover restarted this project's conversations recently (last 24h)";
       toggle.append(countEl);
+    }
+
+    // PR-waiting flag (#38): additive, not an attention bucket. Shown when
+    // one of this project's conversations posted a PR and is no longer
+    // running. Hover reveals which conversation/PR.
+    const prWaitingHere = prWaiting.get(project.id);
+    if (prWaitingHere && prWaitingHere.length > 0) {
+      const prChip = el("span", "as-card-pr-waiting", "⏳ PR review");
+      prChip.title = prWaitingHere
+        .map((w) => `${w.title}: ${w.link}`)
+        .join("\n");
+      toggle.append(prChip);
     }
 
     // GitHub repo badge (#33): derived from pull_requests on the rows; a
@@ -2340,6 +2550,7 @@ function createController(host, root, storage) {
 
     const rows = allRowsOf(snapshot);
     renderChips(dom.summary, rows, { emphasized: true });
+    renderPrChip();
     renderInterventions();
 
     dom.content.replaceChildren();
@@ -2413,6 +2624,7 @@ function createController(host, root, storage) {
       loading = false;
       autoRecoverSweep(); // #35: opt-in restart of stopped conversations
       workflowSweep(); // #36: opt-in per-project stage auto-advance
+      prScanSweep(); // #38: bounded PR-waiting event scan (projects mode)
     }
     render();
     scheduleNext();
@@ -2530,6 +2742,13 @@ export const __test = {
   KICKOFF_DEBOUNCE_MS,
   RESUME_DEBOUNCE_MS,
   RESUME_MAX_PER_TICK,
+  extractPrLinks,
+  scanEventsForPr,
+  prScanCandidates,
+  PR_URL_RE,
+  PR_SCAN_LIMIT,
+  PR_SCAN_MAX_PER_TICK,
+  PR_SCAN_INTERVAL_MS,
   CARD_SORT_CHOICES,
   FILTER_VALUES,
   DEFAULT_CARD_SORT,

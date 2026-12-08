@@ -258,12 +258,60 @@ the same section.
   the stage context rides in the prompt text instead. Assign it to the
   project in Canvas if you need it counted there.
 
+## PR-review flag
+
+Some projects finish their work by opening a pull request and then wait for a
+human to review it. The app flags those projects with a **⏳ PR review** badge
+so they stand out from projects that are simply idle.
+
+### How it works
+
+- After each refresh, the app looks at the project's conversations that have
+  **stopped working** (Idle or Finished) and reads their recent events.
+- If any of those events contains a GitHub pull-request link
+  (`https://github.com/<owner>/<repo>/pull/<n>`), the project is flagged.
+- The global **PR review** line (below the bucket chips, hidden when zero)
+  counts flagged **projects**. The flagged project's card shows the ⏳ badge,
+  and the conversation that posted the PR gets a **PR posted** marker; hover
+  it to see the link.
+
+This is an **additive flag**, not a new attention bucket: a flagged project's
+conversations still count toward Needs you / Stalled / Working / Idle /
+Resolved exactly as before.
+
+### Guardrails
+
+- Read-only: the scan only issues GET requests and never touches a
+  conversation.
+- Bounded: at most 10 event pages are fetched per refresh tick, and each
+  conversation's result is cached for 60 seconds (re-checked sooner if the
+  conversation updates).
+- Degrades silently: if the events endpoint is unavailable, the flag simply
+  stays off — no error is shown and the rest of the board is unaffected.
+
+### Honest limitations
+
+- **It is a heuristic.** The app cannot ask GitHub whether the PR is still
+  open or unapproved, so an already-merged PR still flags the project
+  (over-count), and a project whose agents never posted the link in a
+  conversation event is missed (under-count).
+- **Large boards scan a rotating subset.** With more than 10 scannable
+  conversations, the flag may lag until the relevant conversation is re-scanned
+  on a later tick.
+- **Mounted-only**, like every other feature: scanning happens while the
+  dashboard page is open.
+
 ## What the app reads
 
 From each conversation it reads the execution status and up to five tag keys:
 `project`, `turn`, `resolved`, and `ask` (the question text shown on Needs-you
 rows). The remaining tag keys the server defines — `resolvenote`, `prs`, and
 `automationid` — are present in the data but **unused** by this app.
+
+For the PR-review flag it additionally reads the recent **events** of
+conversations that have stopped working (`GET /api/conversations/{id}/events/search`)
+and looks for GitHub pull-request links in them. Events are read-only, bounded
+to 10 pages per refresh tick, and cached per conversation for 60 seconds.
 
 Conversations the server itself cannot parse (`broken_items` in the fallback
 response) have no execution status and cannot be classified; they are counted

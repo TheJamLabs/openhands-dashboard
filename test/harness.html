@@ -117,6 +117,24 @@ async function request({ method = "GET", path, body } = {}) {
     });
   }
 
+  if (pathname.endsWith("/events/search")) {
+    // #38 demo: the first project's finished conversations "posted a PR".
+    if (state === "pr-waiting" || state === "pr-waiting-expanded") {
+      const firstProject = projectsFixture.projects[0].id;
+      if (path.includes(`${firstProject}-${convBase.conversations[1].conversation_id}`)) {
+        return {
+          items: [{
+            kind: "ActionEvent",
+            source: "agent",
+            action: { message: `Opened the PR for review: https://github.com/TheJamLabs/CareLearn/pull/42` },
+          }],
+          next_page_id: null,
+        };
+      }
+    }
+    return { items: [], next_page_id: null };
+  }
+
   if (pathname === "/api/agent-profiles") {
     return { profiles: [], active_agent_profile_id: "harness-profile-1" };
   }
@@ -253,6 +271,17 @@ if (state === "loading") {
       const setup = container.querySelector(".as-wf-edit");
       if (setup) setup.click();
     }
+  }
+  if (state === "pr-waiting-expanded") {
+    // Expand the flagged project's card so the row marker is visible.
+    const firstToggle = await new Promise((resolve) => {
+      const t = setInterval(() => {
+        const c = container.querySelector(".as-card-toggle");
+        if (c) { clearInterval(t); resolve(c); }
+      }, 50);
+      setTimeout(() => { clearInterval(t); resolve(null); }, 8000);
+    });
+    if (firstToggle) firstToggle.click();
   }
   if (state === "focus-refresh") {
     container.querySelector(".as-refresh").focus();
