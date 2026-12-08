@@ -45,9 +45,9 @@ from this repository:
    sub-path/`repo_path` needed).
 3. Install the app, then **enable** it.
 4. When prompted, **trust** the extension (it runs in your Canvas session
-   with access to your agent-server API — reads freely, but its only write path (Resume /
-Auto-recover) acts on your own conversations at your explicit request;
-trust is your call).
+   with access to your agent-server API — reads freely, but its write paths
+   (Resume / Auto-recover / workflow kickoff) act on your own conversations
+   at your explicit request; trust is your call).
 5. Reload the page. **Agent status** appears in the navigation; open it.
 
 To disable or remove: **Customize › Apps**, then disable/uninstall

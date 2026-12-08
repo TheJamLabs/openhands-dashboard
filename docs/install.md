@@ -24,10 +24,11 @@ is no server to deploy, no npm, and no build step — the app is three files
 4. When prompted, **accept the trust notice**. The app runs as same-realm
    JavaScript in your Canvas session with your session's authority over the
    agent-server. It reads freely (GET requests only for status data,
-   verified by its test suite and a security audit); its single write path
-   is the opt-in Resume button / off-by-default Auto-recover toggle, which
-   only ever restarts your own stopped conversations at your explicit
-   request. Trust is your call.
+   verified by its test suite and a security audit); its write paths are the
+   opt-in Resume button / off-by-default Auto-recover toggle (restarting your
+   own stopped conversations) and workflow stage kickoffs (creating a new
+   conversation for the next stage), all at your explicit request. Trust is
+   your call.
 5. **Reload the page.** *Agent status* appears in the navigation; open it.
 
 ## Path B — backend-local path (vendored)
