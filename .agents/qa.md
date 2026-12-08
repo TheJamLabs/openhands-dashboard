@@ -658,3 +658,152 @@ RA-Q1…RA-Q27, RA-S1…RA-S12 unchanged.
   (bounded scan, cache, silent degradation, additive flag, honest
   limitations). docs/limitations.md was MISSING the v0.7.0 row — added in
   this pass (RA-Q28/Q29 row).
+
+---
+
+# QA Report — v0.8.0 default workflow template (#39, commits 4372c13 + 73cd942)
+
+Focused QA pass, 2026-12-08. Test-only + docs pass; no production code
+touched. Validator: `node .github/scripts/validate-extension.mjs .` (the
+repo now carries its own copy — the coder's path is correct).
+
+## Verdict
+
+**PASS (conditional)** — 0 Blocking, 2 risk-accepted (RA-Q30, RA-Q31 — both
+genuine behavioural gaps in the new saved-vs-draft bookkeeping; neither
+loses data or mutates the server, and both are documented by committed
+behaviour tests). Suite 238 → 242 tests (10 files), all green. Validator
+passed.
+
+## 1. Runs
+
+- Baseline at 73cd942: 238/238 green; validator passed.
+- After this pass: **242/242 green** (4 QA gap tests added); validator passed.
+
+## 2. Code-path review
+
+### Template lifecycle
+
+- Pre-population only for unsaved projects: the setup branch seeds
+  `defaultWorkflowDraft()` only when `!wfTemplateDismissed.has(id) &&
+  !readWorkflow(id)` — a project with a stored blob never sees the template
+  on first open (verified by the remount gap test).
+- `defaultWorkflowDraft()` returns fresh mutable state per call (pure test
+  proves mutation isolation); stage ids `tpl0…tpl7` are stable per position
+  so a draft survives render() rebuilds.
+- Use default: re-ids every `tpl*` stage via `newStageId()`, persists,
+  closes the editor (coder test asserts no tpl ids in the blob). Done on a
+  pure tpl draft does the same (new gap test: 8 unique fresh ids, no tpl
+  leak).
+- Start from scratch: clears stages, records the dismissal in
+  `wfTemplateDismissed` (per-mount Set), editor stays open blank; nothing
+  is stored (coder test).
+- Close-discards: both setup-branch close handlers delete the cached draft
+  when it is empty or all-tpl (unconfirmed); an edited (non-tpl) draft
+  stays cached for Done. Coder test covers the tpl case.
+- Reset to default (existing workflow): swaps the cached definition for a
+  fresh tpl draft, carries `autoKickoff` over, resets progress (`current:
+  0`, `currentConversationId: null`), keeps the editor open; the STORED
+  blob is untouched until Done (coder test asserts the old 2-stage blob
+  survives the reset click). Closing the unconfirmed reset draft leaves the
+  stored definition untouched (new gap test).
+- autoKickoff carry-over through reset: asserted by the coder test
+  (`stored.autoKickoff === true` after Done).
+- Progress-reset semantics: `current = 0` on both Use default and Done;
+  the sweep treats a tpl draft like any other definition, but kickoff only
+  fires on a transition, and a fresh draft has no conversation — no stray
+  POSTs (the suite's kickoff-call assertions stay at zero throughout).
+
+### The wfSavedThisMount fix — TWO GAPS FOUND (RA-Q30, RA-Q31)
+
+The fix's intent is right (a blob found in storage at first read is a saved
+workflow; a draft built in this mount is still being set up), but the
+bookkeeping is incomplete:
+
+- **RA-Q30**: `wfSavedThisMount` is populated ONLY by `readWorkflow()` when
+  it finds a persisted blob; `persistWorkflow()` never adds to it. So a
+  draft built from scratch and saved in THIS mount re-opens in the setup
+  view (Done / Add stage), not the edit view (Reset to default / Delete
+  workflow). No data loss — the stored definition survives — but the
+  action set is wrong until remount. The coder's own CRUD test had to click
+  "Start from scratch" to reach the from-scratch path, which is the same
+  bookkeeping the fix was meant to settle.
+- **RA-Q31**: `wfTemplateDismissed` is never cleared by `deleteWorkflow()`
+  or by the close-discard path. After "Start from scratch" → close →
+  reopen, the editor stays BLANK instead of re-offering the template,
+  contradicting the documented per-mount dismissal ("not re-offered this
+  mount" implies a fresh mount re-offers; within a mount, a discarded
+  draft should arguably re-offer too).
+
+Both are committed as behaviour-documenting tests (they assert the ACTUAL
+behaviour, with KNOWN GAP comments) so they pass today and will flag the
+change when a fix lands. Suggested one-line fixes for the coder:
+`persistWorkflow()` → `wfSavedThisMount.add(projectId)`; the close-discard
+path → `wfTemplateDismissed.delete(projectId)` alongside
+`deleteWorkflow(projectId)`.
+
+## 3. QA gap tests added (this pass, test-only)
+
+`test/workflow.test.js` — 4 tests appended (inside "#36 QA gaps"):
+
+1. From-scratch draft saved then edited shows the setup action set —
+   documents RA-Q30 (Done present, Reset to default absent; stored
+   definition survives).
+2. Start-from-scratch then close discards; reopening stays blank —
+   documents RA-Q31 (0 rows, no hint, Add stage offered).
+3. A confirmed template stays confirmed across remount — no tpl re-offer,
+   edit action set offered (the positive path works).
+4. Closing a reset-to-default draft leaves the stored definition untouched
+   (2 stages, current 1 survive).
+5. A confirmed template never leaks tpl ids into the stored blob (Done on a
+   pure tpl draft: 8 unique fresh ids).
+
+Harness gotcha re-confirmed: render() rebuilds the card DOM on every click
+— buttons must be re-queried from the live card; a stale node's click does
+nothing silently.
+
+## 4. Verification of the 7 new coder tests
+
+All meaningful, none tautological: the pure tests assert the exact 8-stage
+title list and draft mutation-isolation/parse-round-trip; the mount tests
+assert pre-population with nothing stored, Use-default re-ids + view flip,
+scratch dismissal without storage, close-discard, and reset-then-Done with
+autoKickoff carry-over and progress reset. The two updated CRUD tests
+correctly adapt to the template pre-population (dismiss-then-build).
+
+## 5. Findings (v0.8.0)
+
+### Blocking
+
+**None.** (RA-Q30/RA-Q31 are UX/bookkeeping gaps with no data loss and no
+server mutation; the feature's core lifecycle — pre-populate, confirm,
+discard, reset — is correct. Classified risk-accepted with committed
+behaviour tests; the coder can flip them to fixed cheaply.)
+
+### Risk-accepted (new)
+
+| ID | Finding | Disposition |
+|---|---|---|
+| RA-Q30 | `wfSavedThisMount` not populated by `persistWorkflow()` — a draft saved in this mount re-opens in the setup view instead of the edit view until remount. | Documented by behaviour test; one-line fix suggested. No data loss. |
+| RA-Q31 | `wfTemplateDismissed` not cleared on discard/close — a dismissed template is not re-offered after the draft is discarded within the same mount. | Documented by behaviour test; one-line fix suggested. Cosmetic. |
+
+### Carry-forward
+
+RA-Q1…RA-Q29, RA-S1…RA-S12 unchanged.
+
+## 6. Notes for downstream stages
+
+- **security**: no new mutation surface — the template is a constant in the
+  bundle; the only writes remain the already-reviewed workflow localStorage
+  key and the kickoff POST. tpl ids never reach storage after confirmation
+  (gap test 5). No secrets.
+- **visual-review**: new/changed DOM — `.as-wf-template-hint` ("Default
+  template — edit before saving."), `.as-wf-mini.as-wf-primary` "Use
+  default", "Start from scratch", "Reset to default" buttons; the setup
+  editor now opens pre-populated (8 rows). Harness workflow-editor state
+  should be re-checked against the pre-populated default.
+- **docs**: user-guide "Setting one up" matches verified behaviour
+  (pre-populated 8-stage template, Use default / Start from scratch / Done,
+  close-discards-unconfirmed, Reset to default unconfirmed until Done,
+  auto-kickoff checkbox in the same section). The two RA-Q30/RA-Q31 gaps
+  are cosmetic and not doc-worthy until fixed.

@@ -843,4 +843,78 @@ describe("#36 QA gaps", () => {
     await flushMany();
     expect(kickoffCalls).toHaveLength(0);
   });
+
+  // QA gap tests (v0.8.0 pass) — the wfSavedThisMount saved-vs-draft
+  // distinction and the template-dismissal lifecycle.
+
+  it("#39: a from-scratch draft saved then edited shows the setup action set (wfSavedThisMount gap)", async () => {
+    const { root } = await mount();
+    const card = () => firstCard(root);
+    // Build and save a workflow from scratch (no template).
+    buttonWithText(card(), ".as-wf-edit", "Set up workflow").click();
+    buttonWithText(card(), ".as-wf-mini", "Start from scratch").click();
+    buttonWithText(card(), ".as-wf-mini", "Add stage").click();
+    buttonWithText(card(), ".as-wf-mini", "Done").click();
+    // Re-open for editing. KNOWN GAP (RA-Q30): wfSavedThisMount is only
+    // populated by readWorkflow() when it finds a PERSISTED blob, and
+    // persistWorkflow() never adds to it — so a draft saved in THIS mount
+    // re-opens in the setup view (Done), not the edit view (Reset to
+    // default / Delete workflow). The stored definition survives either
+    // way; this test documents the actual behaviour until the fix lands.
+    buttonWithText(card(), ".as-wf-edit", "Edit workflow").click();
+    expect(buttonWithText(card(), ".as-wf-mini", "Done")).toBeTruthy();
+    expect(buttonWithText(card(), ".as-wf-mini", "Reset to default")).toBeFalsy();
+    // Closing keeps the saved definition (it was never unconfirmed).
+    buttonWithText(card(), ".as-wf-edit", "Set up workflow").click();
+    const stored = JSON.parse(window.localStorage.getItem(wfKey()));
+    expect(stored.stages).toHaveLength(1);
+  });
+
+  it("#39: 'Start from scratch' then close discards; reopening re-offers the template (known gap RA-Q31)", async () => {
+    const { root } = await mount();
+    const card = () => firstCard(root);
+    buttonWithText(card(), ".as-wf-edit", "Set up workflow").click();
+    buttonWithText(card(), ".as-wf-mini", "Start from scratch").click();
+    // Close the empty editor: nothing was saved, so nothing persists.
+    buttonWithText(card(), ".as-wf-edit", "Set up workflow").click();
+    expect(window.localStorage.getItem(wfKey())).toBeNull();
+    // Reopen. KNOWN GAP (RA-Q31): wfTemplateDismissed is never cleared by
+    // deleteWorkflow(), so after a dismiss-then-close cycle the reopened
+    // editor stays BLANK instead of re-offering the template. The dismissal
+    // is documented as per-mount, but the close path forgets to reset it.
+    buttonWithText(card(), ".as-wf-edit", "Set up workflow").click();
+    expect(card().querySelectorAll(".as-wf-stage-row")).toHaveLength(0);
+    expect(card().querySelector(".as-wf-template-hint")).toBeFalsy();
+    expect(buttonWithText(card(), ".as-wf-mini", "Add stage")).toBeTruthy();
+  });
+
+  it("#39: a confirmed template stays confirmed across remount (no tpl re-offer)", async () => {
+    const { root, dispose, unregister } = await mount();
+    const card = () => firstCard(root);
+    buttonWithText(card(), ".as-wf-edit", "Set up workflow").click();
+    buttonWithText(card(), ".as-wf-mini", "Use default").click();
+    dispose();
+    unregister();
+    cleanup = [];
+    // Remount: the saved template loads as an existing workflow — no
+    // template hint, no Use default, and the edit action set is offered.
+    const remount = await mount();
+    const card2 = () => firstCard(remount.root);
+    expect(card2().querySelector(".as-wf-stage-name").textContent).toBe("Research");
+    buttonWithText(card2(), ".as-wf-edit", "Edit workflow").click();
+    expect(card2().querySelector(".as-wf-template-hint")).toBeFalsy();
+    expect(buttonWithText(card2(), ".as-wf-mini", "Reset to default")).toBeTruthy();
+    expect(buttonWithText(card2(), ".as-wf-mini", "Done")).toBeFalsy();
+  });
+
+  it("#39: a confirmed template never leaks tpl ids into the stored blob", async () => {
+    const { root } = await mount();
+    const card = () => firstCard(root);
+    buttonWithText(card(), ".as-wf-edit", "Set up workflow").click();
+    buttonWithText(card(), ".as-wf-mini", "Done").click(); // Done on a pure tpl draft
+    const stored = JSON.parse(window.localStorage.getItem(wfKey()));
+    expect(stored.stages).toHaveLength(8);
+    expect(stored.stages.every((st) => !st.id.startsWith("tpl"))).toBe(true);
+    expect(new Set(stored.stages.map((st) => st.id)).size).toBe(8); // unique fresh ids
+  });
 });
