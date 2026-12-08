@@ -219,10 +219,22 @@ it by creating a new conversation that carries the stage's prompt.
 
 ### Setting one up
 
-Open a project card and press **Set up workflow**. Add stages, edit their
-title and prompt, reorder with the up/down buttons, and remove stages you no
-longer need. **Done** closes the editor. The auto-kickoff checkbox lives in
-the same section.
+Open a project card and press **Set up workflow**. The editor opens
+pre-populated with the **default template** — the standard OpenHands delivery
+pipeline in 8 stages (Research, Architect & review, Product plan, Design,
+Implement, Verify, Ship, Report) — each with a ready-to-run prompt. Edit any
+stage's title or prompt, reorder with the up/down buttons, add or remove
+stages, then choose:
+
+- **Use default** — keep the template as-is and save it.
+- **Start from scratch** — clear the template and build your own list.
+- **Done** — save whatever is in the editor (including template edits).
+
+Nothing is stored until you pick one of these; closing the editor with the
+toggle button discards an unconfirmed template draft. An existing workflow
+can be re-populated from the template at any time with **Reset to default**
+(also unconfirmed until **Done**). The auto-kickoff checkbox lives in the
+same section.
 
 ### Advancing stages
 

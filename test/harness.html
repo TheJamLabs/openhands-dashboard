@@ -191,6 +191,9 @@ if (state === "workflow-editor") {
     currentConversationId: null,
   }));
 }
+if (state === "workflow-template") {
+  // #39: no seeded blob — the editor pre-populates the default template.
+}
 if (state === "workflow-active") {
   localStorage.setItem(WF_KEY, JSON.stringify({
     stages: [
@@ -256,7 +259,7 @@ if (state === "loading") {
       if (toggle) toggle.click();
     }
   }
-  if (state === "workflow-editor" || state === "workflow-active") {
+  if (state === "workflow-editor" || state === "workflow-active" || state === "workflow-template") {
     // Expand the first card, then open the workflow editor (editor state)
     // or just show the active-stage view.
     const firstToggle = await new Promise((resolve) => {
@@ -267,7 +270,7 @@ if (state === "loading") {
       setTimeout(() => { clearInterval(t); resolve(null); }, 8000);
     });
     if (firstToggle) firstToggle.click();
-    if (state === "workflow-editor") {
+    if (state === "workflow-editor" || state === "workflow-template") {
       const setup = container.querySelector(".as-wf-edit");
       if (setup) setup.click();
     }

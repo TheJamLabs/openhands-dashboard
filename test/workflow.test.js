@@ -164,6 +164,45 @@ describe("#36 parseWorkflow / serializeWorkflow", () => {
   });
 });
 
+describe("#39 default workflow template", () => {
+  it("DEFAULT_WORKFLOW_STAGES is the standard 8-stage OpenHands pipeline", () => {
+    const titles = __test.DEFAULT_WORKFLOW_STAGES.map((st) => st.title);
+    expect(titles).toEqual([
+      "Research",
+      "Architect & review",
+      "Product plan",
+      "Design",
+      "Implement",
+      "Verify",
+      "Ship",
+      "Report",
+    ]);
+    for (const stage of __test.DEFAULT_WORKFLOW_STAGES) {
+      expect(typeof stage.title).toBe("string");
+      expect(stage.title.length).toBeGreaterThan(0);
+      expect(typeof stage.prompt).toBe("string");
+      expect(stage.prompt.length).toBeGreaterThan(20);
+    }
+  });
+
+  it("defaultWorkflowDraft returns a fresh, stored-shape draft each call", () => {
+    const a = __test.defaultWorkflowDraft();
+    const b = __test.defaultWorkflowDraft();
+    expect(a.stages).toHaveLength(8);
+    expect(a.current).toBe(0);
+    expect(a.autoKickoff).toBe(false);
+    expect(a.currentConversationId).toBeNull();
+    // Fresh mutable state: mutating one draft never touches the other.
+    a.stages[0].title = "mutated";
+    expect(b.stages[0].title).not.toBe("mutated");
+    // The draft parses as a valid stored workflow shape.
+    expect(__test.parseWorkflow(__test.serializeWorkflow(a))).toMatchObject({
+      current: 0,
+      autoKickoff: false,
+    });
+  });
+});
+
 describe("#36 stageComplete + buildKickoffBody", () => {
   it("stageComplete is true only for resolved rows (finished + resolved)", () => {
     expect(__test.stageComplete({ bucket: "resolved" })).toBe(true);
@@ -221,6 +260,9 @@ describe("#36 workflow editor CRUD", () => {
     const setup = buttonWithText(card(), ".as-wf-edit", "Set up workflow");
     expect(setup).toBeTruthy();
     setup.click();
+    // #39: the fresh editor pre-populates the default template; dismiss it
+    // to test the from-scratch path.
+    buttonWithText(card(), ".as-wf-mini", "Start from scratch").click();
     const add = buttonWithText(card(), ".as-wf-mini", "Add stage");
     expect(add).toBeTruthy();
     add.click();
@@ -247,7 +289,90 @@ describe("#36 workflow editor CRUD", () => {
     expect(stored.autoKickoff).toBe(false);
   });
 
-  it("reorders stages up/down (current follows the same stage) and removes stages", async () => {
+  it("#39: the fresh editor pre-populates the default template with a hint", async () => {
+    const { root } = await mount();
+    const card = () => firstCard(root);
+    buttonWithText(card(), ".as-wf-edit", "Set up workflow").click();
+    let rows = card().querySelectorAll(".as-wf-stage-row");
+    expect(rows).toHaveLength(8);
+    expect(rows[0].querySelector(".as-wf-input").value).toBe("Research");
+    expect(rows[7].querySelector(".as-wf-input").value).toBe("Report");
+    expect(card().querySelector(".as-wf-template-hint")).toBeTruthy();
+    // Nothing is stored until the user confirms.
+    expect(window.localStorage.getItem(wfKey())).toBeNull();
+  });
+
+  it("#39: 'Use default' saves the template with fresh stage ids", async () => {
+    const { root } = await mount();
+    const card = () => firstCard(root);
+    buttonWithText(card(), ".as-wf-edit", "Set up workflow").click();
+    buttonWithText(card(), ".as-wf-mini", "Use default").click();
+    const stored = JSON.parse(window.localStorage.getItem(wfKey()));
+    expect(stored.stages).toHaveLength(8);
+    expect(stored.stages.map((st) => st.title)).toEqual(
+      __test.DEFAULT_WORKFLOW_STAGES.map((st) => st.title),
+    );
+    expect(stored.stages.every((st) => !st.id.startsWith("tpl"))).toBe(true);
+    expect(stored.current).toBe(0);
+    expect(stored.autoKickoff).toBe(false);
+    // The card flips to the existing-workflow view.
+    expect(card().querySelector(".as-wf-stage-name").textContent).toBe("Research");
+  });
+
+  it("#39: 'Start from scratch' clears the template and does not re-offer it", async () => {
+    const { root } = await mount();
+    const card = () => firstCard(root);
+    buttonWithText(card(), ".as-wf-edit", "Set up workflow").click();
+    buttonWithText(card(), ".as-wf-mini", "Start from scratch").click();
+    expect(card().querySelectorAll(".as-wf-stage-row")).toHaveLength(0);
+    expect(window.localStorage.getItem(wfKey())).toBeNull();
+    // The editor stays open with the blank start (dismissed for this
+    // mount); Add stage is offered and no template hint returns.
+    expect(card().querySelectorAll(".as-wf-stage-row")).toHaveLength(0);
+    expect(buttonWithText(card(), ".as-wf-mini", "Add stage")).toBeTruthy();
+    expect(card().querySelector(".as-wf-template-hint")).toBeFalsy();
+  });
+
+  it("#39: closing the setup editor discards an unconfirmed template draft", async () => {
+    const { root } = await mount();
+    const card = () => firstCard(root);
+    buttonWithText(card(), ".as-wf-edit", "Set up workflow").click();
+    expect(card().querySelectorAll(".as-wf-stage-row")).toHaveLength(8);
+    // Toggle the same button to close: the tpl draft is discarded.
+    buttonWithText(card(), ".as-wf-edit", "Set up workflow").click();
+    expect(window.localStorage.getItem(wfKey())).toBeNull();
+    expect(card().querySelector(".as-wf-stage-row")).toBeNull();
+    expect(buttonWithText(card(), ".as-wf-edit", "Set up workflow")).toBeTruthy();
+  });
+
+  it("#39: 'Reset to default' re-populates an existing editor; Done confirms", async () => {
+    const { root } = await mount({
+      blob: {
+        stages: [stage("s1", "One"), stage("s2", "Two")],
+        current: 1,
+        autoKickoff: true,
+      },
+    });
+    const card = () => firstCard(root);
+    buttonWithText(card(), ".as-wf-edit", "Edit workflow").click();
+    buttonWithText(card(), ".as-wf-mini", "Reset to default").click();
+    let rows = card().querySelectorAll(".as-wf-stage-row");
+    expect(rows).toHaveLength(8);
+    expect(rows[0].querySelector(".as-wf-input").value).toBe("Research");
+    expect(card().querySelector(".as-wf-template-hint")).toBeTruthy();
+    // Not stored until Done.
+    let stored = JSON.parse(window.localStorage.getItem(wfKey()));
+    expect(stored.stages).toHaveLength(2); // still the old definition
+    buttonWithText(card(), ".as-wf-mini", "Done").click();
+    stored = JSON.parse(window.localStorage.getItem(wfKey()));
+    expect(stored.stages).toHaveLength(8);
+    expect(stored.stages.every((st) => !st.id.startsWith("tpl"))).toBe(true);
+    expect(stored.current).toBe(0);
+    // autoKickoff carried over through the reset.
+    expect(stored.autoKickoff).toBe(true);
+  });
+
+  it("#39: reorders stages up/down (current follows the same stage) and removes stages", async () => {
     const { root } = await mount({
       blob: {
         stages: [stage("s1", "One"), stage("s2", "Two"), stage("s3", "Three")],
@@ -268,17 +393,19 @@ describe("#36 workflow editor CRUD", () => {
     expect(stored.stages.map((s) => s.title)).toEqual(["One", "Three", "Two"]);
     expect(stored.current).toBe(2); // followed "Two" down
 
-    // Remove the first stage; current adjusts.
-    card().querySelectorAll(".as-wf-stage-row")[0].querySelectorAll(".as-wf-mini")[2].click();
+    // Remove the first stage; current adjusts. (Mini-button order:
+    // up, down, Reset to default, Remove — #39 added Reset to default.)
+    const removeMini = (row) => [...row.querySelectorAll(".as-wf-mini")].find((b) => b.textContent === "Remove");
+    removeMini(card().querySelectorAll(".as-wf-stage-row")[0]).click();
     stored = JSON.parse(window.localStorage.getItem(wfKey()));
     expect(stored.stages.map((s) => s.title)).toEqual(["Three", "Two"]);
     expect(stored.current).toBe(1);
 
     // Removing everything deletes the workflow key.
     let remaining = card().querySelectorAll(".as-wf-stage-row");
-    remaining[0].querySelectorAll(".as-wf-mini")[2].click();
+    removeMini(remaining[0]).click();
     remaining = card().querySelectorAll(".as-wf-stage-row");
-    remaining[0].querySelectorAll(".as-wf-mini")[2].click();
+    removeMini(remaining[0]).click();
     expect(window.localStorage.getItem(wfKey())).toBeNull();
     expect(card().querySelector(".as-wf-stage-row")).toBeNull();
   });

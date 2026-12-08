@@ -334,6 +334,7 @@ const STYLES = `
 .as-wf-mini.as-danger { color: var(--as-bucket-needs); }
 .as-wf-editor-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .as-wf-hint { font-size: 12px; color: var(--as-text-dim); margin: 0; }
+.as-wf-template-hint { color: var(--as-text-secondary); font-weight: 600; }
 
 /* error / empty / skeleton */
 .as-panel {
@@ -705,6 +706,74 @@ function serializeWorkflow(workflow) {
 
 function newStageId() {
   return `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+}
+
+// #39 — the default workflow template: the standard OpenHands delivery
+// pipeline, grouped into 8 stages. A constant in the bundle; never persisted
+// on its own. The editor pre-populates a draft from it for projects without
+// a saved workflow, and "Reset to default" re-populates an existing editor
+// with it (unsaved until the user confirms). Stage ids are stable so a
+// template draft survives render() rebuilds; they are replaced with fresh
+// ids only when the user's version is saved over an existing definition.
+const DEFAULT_WORKFLOW_STAGES = [
+  {
+    title: "Research",
+    prompt:
+      "Analyse the project goal, the existing codebase, and the environment. Write findings, risks, and open questions with cited evidence and file paths to .agents/research.md. Do not change production code.",
+  },
+  {
+    title: "Architect & review",
+    prompt:
+      "Design the target architecture for the researched problem space; justify choices, risks, and alternatives in .agents/architecture.md. Then challenge the proposal (and the research) for correctness and completeness in .agents/review.md. Read-only on production code.",
+  },
+  {
+    title: "Product plan",
+    prompt:
+      "Turn the reviewed design into a delivery plan: deliverable requirements, acceptance criteria, and an exhaustive coding work list in .agents/requirements.md. Materialise the backlog on the issue tracker before any code is written.",
+  },
+  {
+    title: "Design",
+    prompt:
+      "Produce a concrete design brief from the delivery plan and keep the repo's standing visual standard (DESIGN.md) current: layout, states, tokens, accessibility. Write .agents/design.md. Read-only on production code.",
+  },
+  {
+    title: "Implement",
+    prompt:
+      "Implement every work-list item from .agents/requirements.md. Single self-contained code, no new dependencies unless the plan says so, tests alongside the code. Record what was built and how it was validated in .agents/implementation.md.",
+  },
+  {
+    title: "Verify",
+    prompt:
+      "Run the verification pass: comprehensive test review (.agents/qa.md), security review of the change surface (.agents/security.md), and a visual review of the actual UI (.agents/visual-review.md). Classify every finding Blocking or risk-accepted; fix Blockings before shipping.",
+  },
+  {
+    title: "Ship",
+    prompt:
+      "Finalise the release: ops plan and rollback notes (.agents/ops.md), the full documentation pack under docs/, version bump, changelog, and the release tag. Verify the shipped artefacts install and run cleanly.",
+  },
+  {
+    title: "Report",
+    prompt:
+      "Write the terminal status report: what shipped, test counts, validation results, known limitations, and next steps. Record durable lessons in the project memory bank so the next run starts smarter.",
+  },
+];
+
+/**
+ * A fresh draft seeded from the default template. Returns a NEW object each
+ * call (stable ids per position, but never shared mutable state), shaped
+ * exactly like a stored workflow so the editor and sweep treat it alike.
+ */
+function defaultWorkflowDraft() {
+  return {
+    stages: DEFAULT_WORKFLOW_STAGES.map((stage, index) => ({
+      id: `tpl${index}`,
+      title: stage.title,
+      prompt: stage.prompt,
+    })),
+    current: 0,
+    autoKickoff: false,
+    currentConversationId: null,
+  };
 }
 
 /**
@@ -1144,6 +1213,8 @@ function createController(host, root, storage) {
   const kickoffCooldown = new Map(); // projectId → epoch ms until retry allowed
   const kickoffErrors = new Map(); // projectId → last error message (visible in UI)
   const wfEditorOpen = new Set(); // projectIds with the editor expanded
+  const wfTemplateDismissed = new Set(); // projectIds that chose "Start from scratch"
+  const wfSavedThisMount = new Set(); // projectIds whose draft was persisted in this mount
   let kickoffTick = 0; // guardrail counter, reset each refresh sweep
   let agentProfileId; // cached active Agent Profile id (undefined = not yet tried)
 
@@ -1166,6 +1237,10 @@ function createController(host, root, storage) {
         parsed.currentConversationId = null;
       }
       workflows.set(projectId, parsed);
+      // A blob found in storage at first read is a saved workflow (vs a
+      // draft built in this mount) — the editor uses this to decide whether
+      // to show the setup (Done) or edit (Reset/Delete) action set.
+      wfSavedThisMount.add(projectId);
     }
     return parsed;
   }
@@ -2158,9 +2233,14 @@ function createController(host, root, storage) {
       editButton.addEventListener("click", () => {
         if (wfEditorOpen.has(project.id)) {
           wfEditorOpen.delete(project.id);
-          // Closing an empty draft discards it; a non-empty one stays.
+          // Closing an empty or still-template draft discards it (nothing
+          // was ever saved); an edited draft stays cached for Done.
           const cached = workflows.get(project.id);
-          if (cached && cached.stages.length === 0) deleteWorkflow(project.id);
+          const unconfirmed =
+            cached &&
+            (cached.stages.length === 0 ||
+              cached.stages.every((st) => st.id.startsWith("tpl")));
+          if (unconfirmed) deleteWorkflow(project.id);
         } else {
           wfEditorOpen.add(project.id);
         }
@@ -2170,15 +2250,18 @@ function createController(host, root, storage) {
       if (wfEditorOpen.has(project.id)) {
         // The draft is cached immediately so editor mutations survive the
         // full rebuild; the section only flips to the existing-workflow
-        // branch once stages exist.
-        const draft = readWorkflow(project.id) ?? {
+        // branch once stages exist. A project with no saved workflow starts
+        // from the default template (#39) unless the user dismissed it.
+        const seeded =
+          !wfTemplateDismissed.has(project.id) && !readWorkflow(project.id);
+        const draft = readWorkflow(project.id) ?? (seeded ? defaultWorkflowDraft() : {
           stages: [],
           current: 0,
           autoKickoff: false,
           currentConversationId: null,
-        };
+        });
         if (!workflows.has(project.id)) workflows.set(project.id, draft);
-        section.append(renderWorkflowEditor(project, draft, true));
+        section.append(renderWorkflowEditor(project, draft, true, { template: seeded }));
       }
       return section;
     }
@@ -2189,15 +2272,36 @@ function createController(host, root, storage) {
     // (with Done), even once a draft has stages — otherwise the first Add
     // would flip the card into the existing-workflow view mid-setup.
     if (wfEditorOpen.has(project.id)) {
+      // A draft whose stages still carry template ids (reset-to-default
+      // pending, or a fresh template seed) is unconfirmed: render the setup
+      // editor with the template hint until Done persists the user's version.
+      const fromTemplate =
+        workflow.stages.length > 0 &&
+        workflow.stages.every((st) => st.id.startsWith("tpl"));
       const editButton = el("button", "as-wf-edit", "Set up workflow");
       editButton.type = "button";
       editButton.addEventListener("click", () => {
         wfEditorOpen.delete(project.id);
-        if (workflow.stages.length === 0) deleteWorkflow(project.id);
+        const unconfirmed =
+          workflow.stages.length === 0 ||
+          workflow.stages.every((st) => st.id.startsWith("tpl"));
+        if (unconfirmed) deleteWorkflow(project.id);
         render();
       });
       section.append(editButton);
-      section.append(renderWorkflowEditor(project, workflow, true));
+      // isNew while the definition is unconfirmed (tpl draft) OR was never
+      // saved (a draft built from scratch in this mount — no stored blob).
+      // An existing saved workflow being edited keeps the non-isNew editor
+      // (which carries Reset to default / Delete workflow).
+      // A draft persisted in a previous mount (present in storage before
+      // this mount touched it) is a saved workflow; a draft built in this
+      // mount is still being set up. wfSavedThisMount records the former;
+      // readWorkflow's cache cannot tell them apart on its own.
+      const saved = wfSavedThisMount.has(project.id);
+      const isNewView = fromTemplate || !saved;
+      section.append(
+        renderWorkflowEditor(project, workflow, isNewView, { template: fromTemplate }),
+      );
       return section;
     }
     const statusLine = el("div", "as-wf-status");
@@ -2300,11 +2404,16 @@ function createController(host, root, storage) {
   // The compact editor: one row per stage (title + prompt inputs, up/down/
   // remove), plus add/delete actions. Edits persist immediately on change,
   // so no save button is needed.
-  function renderWorkflowEditor(project, workflow, isNew) {
+  function renderWorkflowEditor(project, workflow, isNew, opts = {}) {
     const editor = el("div", "as-wf-editor");
     editor.append(
       el("p", "as-wf-hint", "Stages run in order. Stored in this browser only, per backend."),
     );
+    if (opts.template) {
+      editor.append(
+        el("p", "as-wf-hint as-wf-template-hint", "Default template — edit before saving."),
+      );
+    }
 
     workflow.stages.forEach((stage, index) => {
       const row = el("div", "as-wf-stage-row");
@@ -2359,7 +2468,9 @@ function createController(host, root, storage) {
       removeButton.addEventListener("click", () => {
         workflow.stages.splice(index, 1);
         if (workflow.stages.length === 0) {
-          deleteWorkflow(project.id); // empty definition = no workflow
+          // Empty definition = no workflow; close the editor with it.
+          deleteWorkflow(project.id);
+          wfEditorOpen.delete(project.id);
         } else {
           if (workflow.current >= workflow.stages.length) {
             workflow.current = workflow.stages.length - 1;
@@ -2402,16 +2513,68 @@ function createController(host, root, storage) {
     editorActions.append(addButton);
 
     if (isNew) {
+      if (opts.template && workflow.stages.length > 0) {
+        // Template-seeded editor (fresh seed or reset-to-default pending):
+        // the user confirms the template ("Use default" = keep it and save)
+        // or clears it for a blank start ("Start from scratch"). Nothing is
+        // stored until one of these or Done is pressed.
+        const useDefault = el("button", "as-wf-mini as-wf-primary", "Use default");
+        useDefault.type = "button";
+        useDefault.addEventListener("click", () => {
+          if (workflow.stages.every((st) => st.id.startsWith("tpl"))) {
+            workflow.stages = workflow.stages.map((st) => ({ ...st, id: newStageId() }));
+          }
+          persistWorkflow(project.id, workflow);
+          wfEditorOpen.delete(project.id);
+          render();
+        });
+        editorActions.append(useDefault);
+        const scratch = el("button", "as-wf-mini", "Start from scratch");
+        scratch.type = "button";
+        scratch.title = "Clear the template and add your own stages";
+        scratch.addEventListener("click", () => {
+          wfTemplateDismissed.add(project.id);
+          workflow.stages = [];
+          workflow.current = 0;
+          render();
+        });
+        editorActions.append(scratch);
+      }
       const doneButton = el("button", "as-wf-mini", "Done");
       doneButton.type = "button";
       doneButton.addEventListener("click", () => {
-        if (workflow.stages.length === 0) deleteWorkflow(project.id);
-        else persistWorkflow(project.id, workflow);
+        if (workflow.stages.length === 0) {
+          deleteWorkflow(project.id);
+        } else {
+          // A confirmed template draft gets fresh stage ids: tpl ids mark
+          // the unconfirmed editor state, not a saved definition.
+          if (workflow.stages.every((st) => st.id.startsWith("tpl"))) {
+            workflow.stages = workflow.stages.map((st) => ({ ...st, id: newStageId() }));
+          }
+          persistWorkflow(project.id, workflow);
+        }
         wfEditorOpen.delete(project.id);
         render();
       });
       editorActions.append(doneButton);
     } else {
+      const resetButton = el("button", "as-wf-mini", "Reset to default");
+      resetButton.type = "button";
+      resetButton.title =
+        "Re-populate the editor with the default template. Nothing is stored until you confirm with Done.";
+      resetButton.addEventListener("click", () => {
+        // Swap the stored definition for an unconfirmed template draft:
+        // tpl ids mark it as "not yet saved", and the existing-workflow
+        // branch keeps the editor open (with the template hint) until Done
+        // persists the user's version. autoKickoff carries over; the stage
+        // progress does not (the stage list was replaced).
+        const seeded = defaultWorkflowDraft();
+        seeded.autoKickoff = workflow.autoKickoff;
+        wfEditorOpen.add(project.id);
+        workflows.set(project.id, seeded);
+        render();
+      });
+      editorActions.append(resetButton);
       const deleteButton = el("button", "as-wf-mini as-danger", "Delete workflow");
       deleteButton.type = "button";
       deleteButton.addEventListener("click", () => {
@@ -2735,6 +2898,8 @@ export const __test = {
   parseWorkflow,
   serializeWorkflow,
   isStage,
+  DEFAULT_WORKFLOW_STAGES,
+  defaultWorkflowDraft,
   stageComplete,
   buildKickoffBody,
   requestKickoff,
