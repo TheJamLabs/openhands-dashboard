@@ -755,3 +755,115 @@ validator clean.
   notices it.
 - The log line is hidden entirely when empty; badges/counts age out after
   24h without any cleanup action needed.
+
+---
+
+# Focused pass — v0.7.0 (#38 PR-review waiting flag)
+
+Stage: security (post-delivery round 7). Date: 2026-12-08. Commits audited:
+`446a028` (feature) + `5286a10` (docs) on `main` (HEAD). Version bumped
+0.6.0 → 0.7.0 in both `package.json` and `canvas-extension.json`.
+
+**Verdict: PASS — 0 Blocking findings, no new risk-accepted items.**
+
+## New attack surface and how it was checked
+
+A **read-only heuristic**: bounded event scans of a project's idle/finished
+conversations, regex-extracting GitHub PR links to flag projects. New DOM:
+global chip, card badge, row marker whose **title tooltip** carries the PR
+link.
+
+### 1. Read-only: no new mutation endpoints
+
+- `grep "method:" extension.js` → still exactly three call sites: the GET
+  helper (`requestJson`), `POST …/run` (resume), `POST /api/conversations`
+  (kickoff). The two v0.5.0 POSTs remain the only writes.
+- The event scan uses the existing GET helper with a root-relative path:
+  `/api/conversations/${encodeURIComponent(row.id)}/events/search?limit=50`
+  (id encoded; limit a numeric constant).
+
+### 2. PR-link handling: inert sinks only
+
+- The extracted link goes **only** into `.title` property assignments
+  (row marker `marker.title = hit.link`; card badge tooltip
+  `${w.title}: ${w.link}`). No `href`, no URL navigation, no `window.open`.
+  A hostile event body can make the tooltip show an attacker-chosen
+  github.com-looking string — inert; nothing consumes it as a link.
+- `extractPrLinks` is a fixed literal regex
+  (`https://github.com/<owner>/<repo>/pull/<digits>`) — no user-supplied
+  pattern, no ReDoS surface; caps at 3 links per string with a
+  pathological-input guard. `scanEventsForPr` walks event bodies
+  depth-capped (≤6) and link-capped (≤3), tolerant of items/events/bare
+  shapes; hostile content is only ever regex-scanned, never evaluated.
+- Whole-file grep for `innerHTML|outerHTML|insertAdjacentHTML|
+  document.write|eval(|new Function|fetch(|XMLHttpRequest|WebSocket|
+  EventSource|window.location` → **zero hits**; the only `https://`
+  literal remains the v0.2.0 badge href. The diff's added lines contain no
+  such tokens either.
+
+### 3. Scan guardrails
+
+- **Bound**: `PR_SCAN_MAX_PER_TICK = 10` budget decremented per fetch per
+  sweep; `PR_SCAN_LIMIT = 50` events per conversation; candidates limited
+  to idle/finished rows (tested: "running conversations are never scanned
+  or flagged", "scan is capped at PR_SCAN_MAX_PER_TICK").
+- **In-flight dedupe**: `prScanInFlight` set checked before scheduling;
+  per-conversation `prCache` with 60s `PR_SCAN_INTERVAL_MS` and
+  `updatedAt` invalidation (both tested).
+- **Dispose guard**: `prScanConversation` returns after the await if
+  `disposed` — no cache write, no `render()` on a dead page
+  (tested: "disposal during an in-flight scan never touches the DOM or
+  throws").
+- **No cross-backend leakage**: `prCache`/`prScanInFlight`/`prWaiting` are
+  declared **inside the mount closure** (extension.js:1340-1342), so they
+  are recreated per mount and per backend; nothing persists to
+  localStorage. A conversation id from backend A can never surface under
+  backend B.
+- Failure degrades silently (no flag, no error UI) — no information leak
+  through error surfaces.
+
+### 4. Regression checks
+
+- Full suite: **227 tests across 10 files, all green** (13 new
+  `test/pr-waiting.test.js` + ui.test.js additions). `npm audit`:
+  **0 vulnerabilities**. Canvas App validation: **passed**.
+- `docs/user-guide.md` (+48 lines) documents the heuristic honestly
+  ("may miss or over-count"); chip carries an explanatory tooltip and
+  `aria-label`.
+
+## Findings
+
+### Blocking
+
+None.
+
+### Risk-accepted (new this pass)
+
+None. (Observations below are non-findings; the register stands at
+RA-S1 fixed, RA-S2…RA-S13 as previously recorded.)
+
+### Design-level
+
+None new. RA-S2 stands unchanged.
+
+## Verdict (v0.7.0)
+
+**PASS.** 0 Blocking. The PR-waiting flag adds a bounded, GET-only,
+cache-guarded scan whose only output is an inert tooltip string; the regex
+is a fixed literal, sinks are `.title`/`textContent` only, and scan state
+is per-mount so cross-backend leakage is structurally impossible. 227
+tests green; audit and validator clean.
+
+### Notes for QA / visual-review stages
+
+- Suite is now **227 tests across 10 files**; new file
+  `test/pr-waiting.test.js` (13 tests incl. cap, dispose-during-scan,
+  cache-invalidation, chip-counts-projects).
+- New DOM for visual review: `.as-chip.as-pr-waiting` (global chip,
+  outside `.as-summary`, hidden at zero), `.as-card-pr-waiting` (card
+  badge), `.as-row-pr` (row marker, PR link in tooltip only). Harness
+  gained PR-waiting states; screenshots 34/35.
+- The heuristic scans only idle/finished conversations and only in
+  projects mode; expect no flags in fallback mode (by design).
+- Tooltips can carry long strings (up to 3 links joined with newlines on
+  the card badge) — native tooltip rendering, no layout impact.
