@@ -37,7 +37,7 @@ risk-accepted (RA-25R…RA-26R). Summary-region purity, hidden-at-zero, phone-39
 gold confinement all verified. See "Round 6" section at end.**
 
 **Round-7 verdict (v0.8.0 default workflow template, 2026-12-08): REWORK — 1 Blocking
-(VB-3), 1 new risk-accepted (RA-27R). The #39 template's primary action "Use default"
+(VB-3, RESOLVED by coder fix round — see Findings), 1 new risk-accepted (RA-27R). The #39 template's primary action "Use default"
 carries `class="as-wf-mini as-wf-primary"` but `.as-wf-mini` (extension.js:329) is defined
 after `.as-wf-primary` (extension.js:306) at equal specificity, so the button renders as a
 plain secondary button instead of the gold primary — a primary-action visual-contract
@@ -644,6 +644,14 @@ conflicting property. Cascade probe confirms the rendered button resolves to
   (two-class selector, higher specificity), or reorder/`!important`-free the cascade so
   the primary intent wins. This is a production-code change and is **not** made by this
   stage.
+- **RESOLVED (coder fix round, 2026-12-08, commit see pipeline.md):** added the
+  two-class rule `.as-wf-mini.as-wf-primary` (defined after both single-class rules)
+  restoring the gold recipe: computed style now `background: rgb(201,185,116)`
+  (#C9B974), `color: rgb(11,14,20)` (on-primary), `min-height: 32px`, `font-size:
+  13px`, `font-weight: 600` — verified by live-harness computed-style probe
+  (capture 38-vb3-use-default.png). The only combined mini+primary usage in the
+  bundle is this button; the workflow-active "Start next stage" button uses
+  `.as-wf-primary` alone and was already correct.
 
 ### New risk-accepted items
 

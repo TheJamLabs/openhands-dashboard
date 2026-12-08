@@ -742,6 +742,18 @@ change when a fix lands. Suggested one-line fixes for the coder:
 path → `wfTemplateDismissed.delete(projectId)` alongside
 `deleteWorkflow(projectId)`.
 
+**RESOLVED (coder fix round, 2026-12-08, commit see pipeline.md):**
+- RA-Q30: the suggested one-liner was NOT taken verbatim — marking saved in
+  `persistWorkflow()` would also fire on mid-setup persists (Add stage),
+  flipping the editor to the edit view before Done. Instead the confirmed
+  save handlers (Done, Use default) add to `wfSavedThisMount`; mid-setup
+  persists deliberately do not. The behaviour test now asserts the FIXED
+  behaviour (edit action set after a saved-then-reopened draft).
+- RA-Q31: `deleteWorkflow()` clears `wfTemplateDismissed`, so a discarded
+  draft's dismissal goes with it and a reopened editor re-offers the
+  template. The behaviour test now asserts the FIXED behaviour (8 tpl rows
+  + hint + Use default on reopen).
+
 ## 3. QA gap tests added (this pass, test-only)
 
 `test/workflow.test.js` — 4 tests appended (inside "#36 QA gaps"):
@@ -784,8 +796,8 @@ behaviour tests; the coder can flip them to fixed cheaply.)
 
 | ID | Finding | Disposition |
 |---|---|---|
-| RA-Q30 | `wfSavedThisMount` not populated by `persistWorkflow()` — a draft saved in this mount re-opens in the setup view instead of the edit view until remount. | Documented by behaviour test; one-line fix suggested. No data loss. |
-| RA-Q31 | `wfTemplateDismissed` not cleared on discard/close — a dismissed template is not re-offered after the draft is discarded within the same mount. | Documented by behaviour test; one-line fix suggested. Cosmetic. |
+| RA-Q30 | `wfSavedThisMount` not populated by `persistWorkflow()` — a draft saved in this mount re-opens in the setup view instead of the edit view until remount. | **RESOLVED** — confirmed-save handlers (Done / Use default) mark saved; behaviour test flipped to assert the fixed action set. |
+| RA-Q31 | `wfTemplateDismissed` not cleared on discard/close — a dismissed template is not re-offered after the draft is discarded within the same mount. | **RESOLVED** — `deleteWorkflow()` clears the dismissal; behaviour test flipped to assert the template is re-offered. |
 
 ### Carry-forward
 

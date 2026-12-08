@@ -847,7 +847,7 @@ describe("#36 QA gaps", () => {
   // QA gap tests (v0.8.0 pass) — the wfSavedThisMount saved-vs-draft
   // distinction and the template-dismissal lifecycle.
 
-  it("#39: a from-scratch draft saved then edited shows the setup action set (wfSavedThisMount gap)", async () => {
+  it("#39: a from-scratch draft saved then edited shows the edit action set (RA-Q30 fixed)", async () => {
     const { root } = await mount();
     const card = () => firstCard(root);
     // Build and save a workflow from scratch (no template).
@@ -855,37 +855,34 @@ describe("#36 QA gaps", () => {
     buttonWithText(card(), ".as-wf-mini", "Start from scratch").click();
     buttonWithText(card(), ".as-wf-mini", "Add stage").click();
     buttonWithText(card(), ".as-wf-mini", "Done").click();
-    // Re-open for editing. KNOWN GAP (RA-Q30): wfSavedThisMount is only
-    // populated by readWorkflow() when it finds a PERSISTED blob, and
-    // persistWorkflow() never adds to it — so a draft saved in THIS mount
-    // re-opens in the setup view (Done), not the edit view (Reset to
-    // default / Delete workflow). The stored definition survives either
-    // way; this test documents the actual behaviour until the fix lands.
+    // Re-open for editing: persistWorkflow() now marks the definition
+    // saved for this mount (RA-Q30), so the editor shows the edit action
+    // set (Reset to default / Delete workflow), not the setup one (Done).
     buttonWithText(card(), ".as-wf-edit", "Edit workflow").click();
-    expect(buttonWithText(card(), ".as-wf-mini", "Done")).toBeTruthy();
-    expect(buttonWithText(card(), ".as-wf-mini", "Reset to default")).toBeFalsy();
+    expect(buttonWithText(card(), ".as-wf-mini", "Reset to default")).toBeTruthy();
+    expect(buttonWithText(card(), ".as-wf-mini", "Delete workflow")).toBeTruthy();
+    expect(buttonWithText(card(), ".as-wf-mini", "Done")).toBeFalsy();
     // Closing keeps the saved definition (it was never unconfirmed).
     buttonWithText(card(), ".as-wf-edit", "Set up workflow").click();
     const stored = JSON.parse(window.localStorage.getItem(wfKey()));
     expect(stored.stages).toHaveLength(1);
   });
 
-  it("#39: 'Start from scratch' then close discards; reopening re-offers the template (known gap RA-Q31)", async () => {
+  it("#39: 'Start from scratch' then close discards; reopening re-offers the template (RA-Q31 fixed)", async () => {
     const { root } = await mount();
     const card = () => firstCard(root);
     buttonWithText(card(), ".as-wf-edit", "Set up workflow").click();
     buttonWithText(card(), ".as-wf-mini", "Start from scratch").click();
-    // Close the empty editor: nothing was saved, so nothing persists.
+    // Close the empty editor: nothing was saved, so nothing persists, and
+    // the dismissal is cleared with the discarded draft (RA-Q31).
     buttonWithText(card(), ".as-wf-edit", "Set up workflow").click();
     expect(window.localStorage.getItem(wfKey())).toBeNull();
-    // Reopen. KNOWN GAP (RA-Q31): wfTemplateDismissed is never cleared by
-    // deleteWorkflow(), so after a dismiss-then-close cycle the reopened
-    // editor stays BLANK instead of re-offering the template. The dismissal
-    // is documented as per-mount, but the close path forgets to reset it.
+    // Reopen: the template is offered again (dismissal was per-draft, not
+    // per-mount) — 8 pre-populated stages with the template hint.
     buttonWithText(card(), ".as-wf-edit", "Set up workflow").click();
-    expect(card().querySelectorAll(".as-wf-stage-row")).toHaveLength(0);
-    expect(card().querySelector(".as-wf-template-hint")).toBeFalsy();
-    expect(buttonWithText(card(), ".as-wf-mini", "Add stage")).toBeTruthy();
+    expect(card().querySelectorAll(".as-wf-stage-row")).toHaveLength(8);
+    expect(card().querySelector(".as-wf-template-hint")).toBeTruthy();
+    expect(buttonWithText(card(), ".as-wf-mini", "Use default")).toBeTruthy();
   });
 
   it("#39: a confirmed template stays confirmed across remount (no tpl re-offer)", async () => {

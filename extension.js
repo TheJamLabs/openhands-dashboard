@@ -332,6 +332,16 @@ const STYLES = `
 }
 .as-wf-mini:disabled { opacity: 0.5; cursor: not-allowed; }
 .as-wf-mini.as-danger { color: var(--as-bucket-needs); }
+/* VB-3: .as-wf-mini is defined after .as-wf-primary at equal specificity,
+   so the later rule would win every conflicting property. This two-class
+   rule (defined after both) restores the gold primary recipe on combined
+   mini+primary buttons. */
+.as-wf-mini.as-wf-primary {
+  min-height: 32px; padding: 0 12px; border: 1px solid transparent; border-radius: 8px;
+  background: var(--as-primary); color: var(--as-on-primary); font-size: 13px;
+  font-weight: 600; white-space: nowrap;
+}
+.as-wf-mini.as-wf-primary:disabled { opacity: 0.6; }
 .as-wf-editor-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .as-wf-hint { font-size: 12px; color: var(--as-text-dim); margin: 0; }
 .as-wf-template-hint { color: var(--as-text-secondary); font-weight: 600; }
@@ -1263,6 +1273,9 @@ function createController(host, root, storage) {
 
   function deleteWorkflow(projectId) {
     workflows.delete(projectId);
+    // RA-Q31: discarding a draft also clears the template dismissal, so a
+    // reopened editor re-offers the template instead of staying blank.
+    wfTemplateDismissed.delete(projectId);
     try {
       storage.removeItem(workflowKey(projectId));
     } catch {
@@ -2525,6 +2538,7 @@ function createController(host, root, storage) {
             workflow.stages = workflow.stages.map((st) => ({ ...st, id: newStageId() }));
           }
           persistWorkflow(project.id, workflow);
+          wfSavedThisMount.add(project.id); // RA-Q30: confirmed save
           wfEditorOpen.delete(project.id);
           render();
         });
@@ -2552,6 +2566,11 @@ function createController(host, root, storage) {
             workflow.stages = workflow.stages.map((st) => ({ ...st, id: newStageId() }));
           }
           persistWorkflow(project.id, workflow);
+          // RA-Q30: a confirmed save marks the definition saved for this
+          // mount, so re-opening shows the edit action set (Reset to
+          // default / Delete workflow), not the setup one (Done). Mid-setup
+          // persists (Add stage) deliberately do NOT mark it saved.
+          wfSavedThisMount.add(project.id);
         }
         wfEditorOpen.delete(project.id);
         render();
