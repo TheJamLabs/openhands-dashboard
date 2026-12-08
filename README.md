@@ -11,9 +11,10 @@ pull requests), and an **agent progress bar** (settled resolved + idle share).
 
 The app reads from your local agent-server API and never mutates anything
 on its own: no conversations are created, stopped, or answered automatically.
-Its single write path is explicit and opt-in — a **Resume** button on stopped
+Its write paths are explicit and opt-in — a **Resume** button on stopped
 rows (and the off-by-default **Auto-recover** toggle) that restarts a stopped
-conversation via the server's own run endpoint; see the
+conversation via the server's own run endpoint, and **workflow stage
+kickoffs** that create a new conversation for the next stage — see the
 [user guide](docs/user-guide.md). Install and enable are performed by you,
 on your own box.
 

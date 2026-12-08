@@ -3,9 +3,9 @@
 The **Agent status** app is a sidebar page in Agent Canvas that shows,
 at a glance, which of your agents need attention. It reads from your own
 agent-server API and never changes anything on its own: no conversations are
-created, stopped, or answered automatically. Its only write path is the
-opt-in **Resume** button (and the off-by-default **Auto-recover** toggle)
-described below.
+created, stopped, or answered automatically. Its write paths are the opt-in
+**Resume** button (and the off-by-default **Auto-recover** toggle) and the
+workflow **stage kickoffs**, all described below.
 
 ![The board: summary bar with six bucket chips, project cards, tinted needs/stalled rows](images/16-vb-fix-summary-chips.png)
 

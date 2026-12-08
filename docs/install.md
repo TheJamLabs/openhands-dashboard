@@ -63,9 +63,11 @@ git show v0.1.0:extension.js > ~/apps/agent-status/extension.js
 5. **Deep links** — clicking a conversation title opens that conversation in
    Canvas.
 6. **No automatic mutations** — every request the app makes on its own is a
-   `GET /api/...` (check the browser network tab). The only `POST` is
-   `POST /api/conversations/{id}/run`, and only when you press **Resume** or
-   Auto-recover is enabled (off by default).
+   `GET /api/...` (check the browser network tab). The `POST`s are
+   `POST /api/conversations/{id}/run` (only when you press **Resume** or
+   Auto-recover is enabled — off by default) and `POST /api/conversations`
+   (only for workflow stage kickoffs, manual button or off-by-default
+   auto-kickoff).
 
 ## If something looks wrong
 
