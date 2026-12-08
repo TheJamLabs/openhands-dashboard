@@ -239,7 +239,7 @@ Suite 145 → **151 green**.
 
 | ID | Finding | Disposition |
 |---|---|---|
-| RA-Q20 | Dead code: `renderUnassignedCard` (extension.js:1143) is defined but never called — the Unassigned card now flows through `renderCard` via the pseudo-project in `render()`. | Harmless; removal is a production-code change outside QA scope. Flag for the next coder touch. |
+| RA-Q20 | Dead code: `renderUnassignedCard` (extension.js:1969 at HEAD `c6021b5`; was :1143 pre-#36) is defined but never called — the Unassigned card now flows through `renderCard` via the pseudo-project in `render()`. Re-confirmed at this pass: `grep -c renderUnassignedCard extension.js` = 1 (the definition only), no test references it. | Harmless; removal is a production-code change outside QA scope. Flag for the next coder touch. |
 | RA-Q21 | Search matches conversation titles and project names, but not project descriptions. | Matches the documented spec ("case-insensitive substring match on conversation titles" + name match); description search would be a scope increase. |
 | RA-Q22 | `stalled_first` card sort breaks ties by needs-you count, then last-active — a project with more stalled rows but older activity still ranks above one with fewer stalled rows but newer activity. | Deterministic and documented as "Stalled first"; tie-break order is an implementation choice, not a spec violation. |
 | RA-Q23 | Chip `aria-label` includes the live count ("Filter by Working (3)"), so screen-reader announcements change as counts change between refreshes. | Intentional: the count is the useful information; SR users hear updated totals on each render. No action. |
@@ -282,14 +282,25 @@ preserved it. Strict review because these rounds are the first to MUTATE
 tests (9 files); the single failure is the known RA-S12 pending-decision test,
 kept uncommitted per the brief (see §5). Static validator passed.
 
+**Post-fix update (2026-12-08, HEAD `c6021b5`):** RA-S12 resolved by the
+coder — `autoRecoverSweep` now skips coordinators by role
+(`if (row.isCoordinator) continue;`), the manual Resume path is untouched,
+and the previously-uncommitted gap test is committed and passes. Suite is
+now **197/197 green (9 files)** on the committed tree; validator passed.
+RA-Q20 (dead `renderUnassignedCard`) re-confirmed at the new line number
+(extension.js:1969). No new findings; verdict stands at PASS, 0 Blocking.
+
 ## 1. Runs
 
 - Baseline (with the stuck QA's uncommitted resume.test.js): 191 tests,
   1 failed — the RA-S12 coordinator gap test, failing exactly as security
   predicted (sweep POSTs `/run` on the stopped coordinator).
 - After this pass: **197 tests, 1 failed** (RA-S12 only), 196 passed.
+- After the RA-S12 fix (commit `c6021b5`): **197/197 green** on the
+  committed tree (the gap test now passes as written).
 - `validate-extension.mjs`: passed at every checkpoint.
-- No production code changed in this pass (test + docs only).
+- No production code changed in this pass (test + docs only); the RA-S12
+  fix is a one-line production change made by the coder, re-verified here.
 
 ## 2. Code-path review
 
