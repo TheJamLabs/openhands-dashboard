@@ -632,3 +632,126 @@ async path. 188 tests green; audit and validator clean.
 - The auto-recover toggle tooltip says "max 5 per refresh"; the
   auto-kickoff cap is 2 per sweep — verify the UI copy matches if visual
   review touches those labels.
+
+---
+
+# Focused pass — v0.6.0 (#37 auto-recover intervention log)
+
+Stage: security (post-delivery round 6). Date: 2026-12-08. Commit audited:
+`529ea61` on `main` (HEAD). Version bumped 0.5.0 → 0.6.0 in both
+`package.json` and `canvas-extension.json`.
+
+**Verdict: PASS — 0 Blocking findings, 1 new risk-accepted (RA-S13).**
+
+## New attack surface and how it was checked
+
+A **localStorage-only** feature: a bounded recent-history log of
+conversation ids/titles/project names the automatic sweep restarted, plus
+three inert UI surfaces (row badge, per-project count, global summary line
+with expandable list). No new network surface of any kind.
+
+### 1. No new write endpoints or network surface
+
+- `grep "method:" extension.js` → exactly three call sites, unchanged from
+  v0.5.0: one GET helper (`requestJson`), `POST …/run` (resume),
+  `POST /api/conversations` (kickoff). The two POSTs remain the only
+  mutations.
+- Grep of the whole `c216bcb..529ea61` diff for `request|fetch|POST|http|
+  location|innerHTML|href|eval` → **zero hits** in added lines. Whole-file
+  grep for `innerHTML|outerHTML|insertAdjacentHTML|document.write|eval(|
+  new Function|fetch(|XMLHttpRequest|WebSocket|EventSource|window.location`
+  → zero hits; the only `https://` literal remains the v0.2.0 badge href.
+- Log persistence is `storage.setItem(interventionsKey, …)` only, under the
+  established namespaced key `agent-status::v1::{backendId}::interventions`
+  (RA-S6 pattern; per-backend isolation tested).
+
+### 2. Restore path: whitelist validation, junk rejection, pollution, growth
+
+- `isIntervention` requires `isPlainObject` + four typed fields
+  (`conversationId` non-empty string, `title`/`project` strings, `at` a
+  parseable date string). `parseInterventions` drops non-conforming
+  entries, dedupes by `conversationId`, and caps at
+  `INTERVENTION_LOG_MAX = 50`.
+- **Reconstruction, not mutation**: accepted entries are copied into fresh
+  object literals with exactly the four whitelisted keys — `__proto__` /
+  `constructor` style keys in a hostile stored blob are discarded and can
+  never reach `Object.prototype`. No pollution path.
+- `readInterventions` wraps `JSON.parse` in try/catch (non-JSON or
+  non-array → `[]`); `freshInterventions` applies the 24h TTL on read and
+  re-persists the aged-out result (`activeInterventions`), so growth is
+  bounded on both axes: ≤50 entries and ≤24h old.
+- Tests cover each: whitelist validation, junk+dup drop, cap, TTL aging,
+  restore-on-remount with junk, per-backend isolation
+  (`test/resume.test.js` ~457–632).
+
+### 3. Rendered sinks: textContent only
+
+- Entry `title`/`project` render via `el("span", …)` → `textContent`;
+  relative times via `formatRelative` (pure `Date.parse` math, returns ""
+  on NaN — no injection path). Hover timestamps go into `.title`
+  property assignments, never HTML. No entry value reaches an `href` or
+  URL. The global line, badge, and count are all template strings into
+  `textContent`/`title`.
+
+### 4. Write guard: cannot be bypassed; manual Resume not logged
+
+- `logIntervention` is called from exactly one site, inside
+  `resumeConversation` after a successful `requestResume`, gated by
+  `auto && !disposed && gen === generation` — a manual press passes
+  `auto: false` and never logs; a late response after dispose or remount
+  (generation mismatch) never logs. Both invariants are tested
+  ("manual Resume presses are NOT logged", "failed auto-recover resumes are
+  NOT logged", "no new writes after dispose: a late auto-resume response
+  does not log").
+- The logged data (`row.id`, `row.title`, project name) is the user's own
+  conversation metadata already visible in Canvas; nothing secret is
+  stored.
+
+### 5. Regression checks
+
+- Full suite: **211 tests across 9 files, all green**. `npm audit`:
+  **0 vulnerabilities**. Canvas App validation: **passed**.
+- `docs/user-guide.md` (~196) documents the log honestly (badge, count,
+  global line, 24h/50 bounds implied by "recent"); README trust notices
+  were already reworded in `b2f74c2`/`71a0ccf` for the write paths.
+
+## Findings
+
+### Blocking
+
+None.
+
+### Risk-accepted (new this pass)
+
+| ID | Finding | Evidence | Disposition |
+|----|---------|----------|-------------|
+| RA-S13 | The log persists conversation **titles** and project names in `localStorage` (browser-local, unencrypted) | `logIntervention` (~1180), `interventionsKey` (~1019) | Same class as RA-S6 (already-accepted localStorage persistence of UI state) and RA-S5 (user's own non-secret metadata): titles/names are visible in Canvas anyway, stored only in the user's own browser profile under a per-backend namespaced key, bounded to 50 entries / 24h. Accepted |
+
+### Design-level
+
+None new. RA-S2 stands unchanged.
+
+## Verdict (v0.6.0)
+
+**PASS.** 0 Blocking. The intervention log adds zero network surface, a
+whitelist-validated and reconstruction-based restore path (no pollution,
+bounded growth on count and age), textContent-only sinks, and a
+single-call-site write guard that provably excludes manual resumes,
+failures, and post-dispose late responses. 211 tests green; audit and
+validator clean.
+
+### Notes for QA / visual-review stages
+
+- Suite is now **211 tests across 9 files** (14 new intervention-log tests
+  in `test/resume.test.js`; harness gained an `auto-resumed` state and
+  screenshot 32).
+- New DOM for visual review: `.as-row-autoresumed` (row badge),
+  `.as-card-autoresumed` (project count), `.as-interventions` /
+  `-toggle` / `-list` / `-item` / `-title` / `-project` / `-time`
+  (global line + expandable list; toggle carries `aria-expanded`).
+- Per-project counts match by project **name** (log stores names, rows in
+  projects mode carry no projectId) — two projects sharing a name would
+  merge counts. Cosmetic, not security; flagged in case visual review
+  notices it.
+- The log line is hidden entirely when empty; badges/counts age out after
+  24h without any cleanup action needed.
