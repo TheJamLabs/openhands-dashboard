@@ -84,7 +84,8 @@ async function request({ method = "GET", path, body } = {}) {
     }
     if (state === "stale" && failNext) throw new TypeError("Failed to fetch");
     const stoppedIds = new Set(
-      state === "resume" || state === "resume-fail" || state === "resume-slow"
+      state === "resume" || state === "resume-fail" || state === "resume-slow" ||
+      state === "auto-resume" || state === "auto-resume-expanded"
         ? [convBase.conversations[0].conversation_id, convBase.conversations[1].conversation_id]
         : [],
     );
@@ -185,6 +186,29 @@ if (state === "workflow-active") {
   }));
 }
 
+// #37 auto-resume demo states: seed the intervention log (as if the sweep
+// had restarted two conversations) and enable auto-recover so the row
+// badges, card counts and global line are all visible.
+if (state === "auto-resume" || state === "auto-resume-expanded") {
+  // Auto-recover stays OFF in the demo state so the seeded log is not
+  // polluted by a live sweep; the badges/counts render from the log alone.
+  const now = Date.now();
+  localStorage.setItem(`agent-status::v1::harness-backend::interventions`, JSON.stringify([
+    {
+      conversationId: `${projectsFixture.projects[0].id}-${convBase.conversations[0].conversation_id}`,
+      title: convBase.conversations[0].title,
+      project: projectsFixture.projects[0].name,
+      at: new Date(now - 2 * 60 * 1000).toISOString(),
+    },
+    {
+      conversationId: `${projectsFixture.projects[0].id}-${convBase.conversations[1].conversation_id}`,
+      title: convBase.conversations[1].title,
+      project: projectsFixture.projects[0].name,
+      at: new Date(now - 26 * 60 * 1000).toISOString(),
+    },
+  ]));
+}
+
 const container = document.getElementById("app");
 const unregister = activate(host);
 
@@ -199,6 +223,20 @@ if (state === "loading") {
     // Fail the next refresh so the stale banner shows over retained data.
     state0.failNext();
     container.querySelector(".as-refresh").click();
+  }
+  if (state === "auto-resume" || state === "auto-resume-expanded") {
+    const firstToggle = await new Promise((resolve) => {
+      const t = setInterval(() => {
+        const c = container.querySelector(".as-card-toggle");
+        if (c) { clearInterval(t); resolve(c); }
+      }, 50);
+      setTimeout(() => { clearInterval(t); resolve(null); }, 8000);
+    });
+    if (firstToggle) firstToggle.click();
+    if (state === "auto-resume-expanded") {
+      const toggle = container.querySelector(".as-interventions-toggle");
+      if (toggle) toggle.click();
+    }
   }
   if (state === "workflow-editor" || state === "workflow-active") {
     // Expand the first card, then open the workflow editor (editor state)

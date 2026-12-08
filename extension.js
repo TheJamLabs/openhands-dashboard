@@ -244,6 +244,44 @@ const STYLES = `
 /* auto-recover toggle (#35) */
 .as-auto-recover { width: 16px; height: 16px; accent-color: var(--as-primary); cursor: pointer; }
 
+/* intervention log (#37) */
+.as-row-autoresumed {
+  padding: 2px 8px; border-radius: 999px; white-space: nowrap;
+  border: 1px solid color-mix(in srgb, var(--as-bucket-resolved) 30%, transparent);
+  background: color-mix(in srgb, var(--as-bucket-resolved) 10%, var(--as-surface));
+  font-size: 11px; color: var(--as-text-secondary);
+}
+.as-card-autoresumed {
+  padding: 2px 8px; border-radius: 999px; white-space: nowrap;
+  border: 1px solid color-mix(in srgb, var(--as-bucket-resolved) 26%, transparent);
+  font-size: 12px; color: var(--as-text-secondary);
+}
+.as-interventions { display: flex; flex-direction: column; gap: 6px; }
+.as-interventions[hidden] { display: none; }
+.as-interventions-toggle {
+  align-self: flex-start; min-height: 28px; padding: 2px 10px; border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--as-bucket-resolved) 26%, transparent);
+  background: var(--as-surface); color: var(--as-text-secondary);
+  font: inherit; font-size: 12px; cursor: pointer;
+}
+.as-interventions-toggle:hover { border-color: var(--as-text-dim); color: var(--as-text); }
+.as-interventions-list {
+  margin: 0; padding: 8px 12px; list-style: none;
+  border: 1px solid var(--as-border-subtle); border-radius: 10px; background: var(--as-surface);
+  display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto;
+}
+.as-interventions-list[hidden] { display: none; }
+.as-interventions-item {
+  display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline;
+  font-size: 12px; color: var(--as-text-secondary);
+}
+.as-interventions-title {
+  flex: 1 1 12rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--as-text);
+}
+.as-interventions-project { color: var(--as-text-muted); }
+.as-interventions-time { margin-left: auto; color: var(--as-text-dim); font-variant-numeric: tabular-nums; }
+
 /* multi-stage workflows (#36) */
 .as-wf { margin-top: 12px; border-top: 1px solid var(--as-border-subtle); padding-top: 10px; }
 .as-wf-status { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; font-size: 13px; color: var(--as-text-secondary); }
@@ -900,6 +938,56 @@ function lastActivityIso(rows) {
   return latest;
 }
 
+// Auto-recover intervention log (#37): bounded recent-history of the
+// conversations the app's automatic sweep restarted. Persisted per backend
+// under `${backendId}::interventions` (last INTERVENTION_LOG_MAX entries,
+// newest first). Restore is whitelist-validated: junk entries are dropped.
+const INTERVENTION_LOG_MAX = 50;
+const INTERVENTION_TTL_MS = 24 * 60 * 60 * 1000; // entries age out after 24h
+
+function isIntervention(entry) {
+  return (
+    isPlainObject(entry) &&
+    typeof entry.conversationId === "string" &&
+    entry.conversationId.length > 0 &&
+    typeof entry.title === "string" &&
+    typeof entry.project === "string" &&
+    typeof entry.at === "string" &&
+    !Number.isNaN(Date.parse(entry.at))
+  );
+}
+
+function parseInterventions(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const entry of raw) {
+    if (!isIntervention(entry)) continue;
+    if (seen.has(entry.conversationId)) continue;
+    seen.add(entry.conversationId);
+    out.push({
+      conversationId: entry.conversationId,
+      title: entry.title,
+      project: entry.project,
+      at: entry.at,
+    });
+    if (out.length >= INTERVENTION_LOG_MAX) break;
+  }
+  return out;
+}
+
+function appendIntervention(log, entry, max = INTERVENTION_LOG_MAX) {
+  const next = [entry, ...log.filter((e) => e.conversationId !== entry.conversationId)];
+  return next.slice(0, max);
+}
+
+function freshInterventions(log, now = Date.now()) {
+  return log.filter((entry) => {
+    const time = Date.parse(entry.at);
+    return !Number.isNaN(time) && now - time <= INTERVENTION_TTL_MS;
+  });
+}
+
 function pollLabel(ms) {
   const choice = POLL_CHOICES.find((c) => c.value === String(ms));
   return choice ? choice.label : `${Math.round(ms / 1000)}s`;
@@ -928,6 +1016,7 @@ function createController(host, root, storage) {
   const searchKey = `${STORAGE_PREFIX}${backendId}::search`;
   const sortKey = `${STORAGE_PREFIX}${backendId}::sort`;
   const autoRecoverKey = `${STORAGE_PREFIX}${backendId}::auto_recover`;
+  const interventionsKey = `${STORAGE_PREFIX}${backendId}::interventions`;
 
   // Per-mount ownership (§9): generation counter, disposer chain, no module state.
   let generation = 0;
@@ -950,6 +1039,13 @@ function createController(host, root, storage) {
   let autoRecover = readAutoRecover();
   const resumeInFlight = new Set(); // conversation ids with a pending POST
   const resumeCooldown = new Map(); // conversation id → epoch ms until retry allowed
+
+  // Auto-recover intervention log (#37): bounded recent-history of the
+  // conversations the automatic sweep restarted. Restored from storage
+  // (whitelist-validated), aged out after INTERVENTION_TTL_MS, persisted on
+  // every successful automatic restart. Manual Resume presses are NOT logged.
+  let interventions = readInterventions();
+  let interventionsExpanded = false;
 
   // Multi-stage workflows (#36): per-project definitions + stage tracking,
   // persisted under `${backendId}::workflow::<projectId>`. Kickoff guardrails
@@ -1053,6 +1149,39 @@ function createController(host, root, storage) {
     }
   }
 
+  function readInterventions() {
+    try {
+      const value = storage.getItem(interventionsKey);
+      if (value === null) return [];
+      const parsed = JSON.parse(value);
+      // Whitelist-validated restore: junk entries and duplicates dropped,
+      // aged-out entries removed, bounded to INTERVENTION_LOG_MAX.
+      const entries = parseInterventions(Array.isArray(parsed) ? parsed : null);
+      return freshInterventions(entries);
+    } catch {
+      return [];
+    }
+  }
+
+  function persistInterventions() {
+    try {
+      storage.setItem(interventionsKey, JSON.stringify(interventions));
+    } catch {
+      // persistence is best-effort
+    }
+  }
+
+  function logIntervention(row, projectName) {
+    const entry = {
+      conversationId: row.id,
+      title: row.title,
+      project: projectName || "Unassigned",
+      at: new Date().toISOString(),
+    };
+    interventions = appendIntervention(interventions, entry);
+    persistInterventions();
+  }
+
   function readExpanded() {
     try {
       const value = storage.getItem(expandedKey);
@@ -1082,7 +1211,7 @@ function createController(host, root, storage) {
   // only, one in-flight POST per conversation, per-conversation cooldown on
   // failure, and (auto path) a hard cap per tick. Silent failure: the row
   // simply stays stopped and the next tick/refresh retries.
-  async function resumeConversation(row, { auto = false } = {}) {
+  async function resumeConversation(row, { auto = false, projectName = "" } = {}) {
     if (disposed) return;
     if (!row || row.executionStatus !== "stopped") return;
     if (resumeInFlight.has(row.id)) return;
@@ -1097,6 +1226,12 @@ function createController(host, root, storage) {
     render(); // reflect the pending state on the button
     try {
       await requestResume(host, row.id);
+      // Intervention log (#37): only automatic restarts are recorded — a
+      // manual Resume is the user's own action, not an app intervention.
+      if (auto && !disposed && gen === generation) {
+        logIntervention(row, projectName);
+        render();
+      }
     } catch {
       // silent: back off this conversation for one debounce window
       if (!disposed && gen === generation) {
@@ -1115,6 +1250,14 @@ function createController(host, root, storage) {
   // button can still resume a stopped coordinator.
   function autoRecoverSweep() {
     if (!autoRecover || disposed || !snapshot) return;
+    // In projects mode rows carry no projectId, so resolve the project name
+    // by scanning each project's row set; unassigned rows log as "Unassigned".
+    const nameByRowId = new Map();
+    for (const project of snapshot.projects) {
+      const name = project.name ?? project.id;
+      if (project.coordinator) nameByRowId.set(project.coordinator.id, name);
+      for (const member of project.members) nameByRowId.set(member.id, name);
+    }
     const rows = allRowsOf(snapshot);
     let started = 0;
     for (const row of rows) {
@@ -1124,8 +1267,33 @@ function createController(host, root, storage) {
       if (resumeInFlight.has(row.id)) continue;
       if (Date.now() < (resumeCooldown.get(row.id) ?? 0)) continue;
       started += 1;
-      resumeConversation(row, { auto: true });
+      resumeConversation(row, { auto: true, projectName: nameByRowId.get(row.id) ?? "" });
     }
+  }
+
+  // Intervention log (#37): the freshest entries (aged out after
+  // INTERVENTION_TTL_MS), newest first.
+  function activeInterventions() {
+    const fresh = freshInterventions(interventions);
+    if (fresh.length !== interventions.length) {
+      interventions = fresh;
+      persistInterventions();
+    }
+    return interventions;
+  }
+
+  function interventionFor(conversationId) {
+    return activeInterventions().find((entry) => entry.conversationId === conversationId) ?? null;
+  }
+
+  function interventionCountFor(projectId) {
+    const entries = activeInterventions();
+    const name = projectId === "unassigned" ? "Unassigned" : projectId;
+    let count = 0;
+    for (const entry of entries) {
+      if (entry.project === name) count += 1;
+    }
+    return count;
   }
 
   // Multi-stage workflows (#36) — controller-side operations.
@@ -1323,6 +1491,19 @@ function createController(host, root, storage) {
     summary.setAttribute("role", "region");
     summary.setAttribute("aria-label", "Global status counts");
 
+    // Intervention line (#37): global count of recent auto-recover restarts
+    // plus a compact expandable list. Hidden entirely when the log is empty.
+    const interventionLine = el("div", "as-interventions");
+    const interventionToggle = el("button", "as-interventions-toggle");
+    interventionToggle.type = "button";
+    interventionToggle.addEventListener("click", () => {
+      interventionsExpanded = !interventionsExpanded;
+      render();
+    });
+    const interventionList = el("ul", "as-interventions-list");
+    interventionList.hidden = true;
+    interventionLine.append(interventionToggle, interventionList);
+
     // Filter bar (#34): bucket chips double as filter buttons, plus a
     // status select, a title search, a card-sort select and a clear button.
     const filterBar = el("div", "as-filter-bar");
@@ -1383,7 +1564,7 @@ function createController(host, root, storage) {
     const content = el("div", "as-cards");
     const footer = el("footer", "as-footer");
 
-    root.append(header, staleBanner, truncationBanner, flagOffBanner, summary, filterBar, content, footer);
+    root.append(header, staleBanner, truncationBanner, flagOffBanner, summary, interventionLine, filterBar, content, footer);
 
     refreshButton.addEventListener("click", () => {
       refresh();
@@ -1418,7 +1599,8 @@ function createController(host, root, storage) {
 
     const dom = {
       header, updatedLine, refreshButton, pollSelect, autoCheckbox, staleBanner,
-      truncationBanner, flagOffBanner, summary, filterBar, statusSelect, searchInput,
+      truncationBanner, flagOffBanner, summary, interventionLine, interventionToggle,
+      interventionList, filterBar, statusSelect, searchInput,
       sortSelect, filterIndicator, filterIndicatorText, clearButton, content, footer,
     };
     return dom;
@@ -1480,6 +1662,46 @@ function createController(host, root, storage) {
     }
   }
 
+  // Intervention line (#37): "Auto-resumed: N (last: Xm ago)" with a compact
+  // expandable list of recent entries. Hidden entirely when the log is empty;
+  // entries age out after INTERVENTION_TTL_MS.
+  function renderInterventions() {
+    const entries = activeInterventions();
+    if (entries.length === 0) {
+      dom.interventionLine.hidden = true;
+      dom.interventionToggle.replaceChildren();
+      dom.interventionList.replaceChildren();
+      dom.interventionList.hidden = true;
+      return;
+    }
+    dom.interventionLine.hidden = false;
+    const last = entries[0];
+    dom.interventionToggle.textContent =
+      `↻ Auto-resumed: ${entries.length} (last: ${formatRelative(last.at)})`;
+    dom.interventionToggle.setAttribute(
+      "aria-expanded",
+      String(interventionsExpanded),
+    );
+    dom.interventionToggle.setAttribute(
+      "aria-label",
+      `Auto-recover restarted ${entries.length} conversation${entries.length === 1 ? "" : "s"} recently. ${interventionsExpanded ? "Hide" : "Show"} details.`,
+    );
+    dom.interventionList.replaceChildren();
+    dom.interventionList.hidden = !interventionsExpanded;
+    if (interventionsExpanded) {
+      for (const entry of entries) {
+        const item = el("li", "as-interventions-item");
+        item.append(
+          el("span", "as-interventions-title", entry.title),
+          el("span", "as-interventions-project", entry.project),
+          el("span", "as-interventions-time", formatRelative(entry.at)),
+        );
+        item.title = `Restarted at ${entry.at}`;
+        dom.interventionList.append(item);
+      }
+    }
+  }
+
   function renderSkeleton() {
     const chips = el("div", "as-summary");
     chips.setAttribute("role", "region");
@@ -1535,6 +1757,20 @@ function createController(host, root, storage) {
     const time = el("span", "as-row-time", formatRelative(row.updatedAt));
 
     rowEl.append(link, bucket, status, time);
+
+    // Intervention badge (#37): shown while a fresh log entry exists for this
+    // conversation — the app's auto-recover restarted it. Clears naturally
+    // when the entry ages out of the log (24h). Full timestamp on hover.
+    const intervention = interventionFor(row.id);
+    if (intervention) {
+      const badge = el(
+        "span",
+        "as-row-autoresumed",
+        `↻ auto-resumed ${formatRelative(intervention.at)}`,
+      );
+      badge.title = `Auto-recover restarted this conversation at ${intervention.at}`;
+      rowEl.append(badge);
+    }
 
     // Resume button (#35): stopped conversations only. The app's sole write
     // path; pending state is reflected via aria-busy + disabled.
@@ -1601,6 +1837,20 @@ function createController(host, root, storage) {
     );
     if (lastActive) lastActiveEl.title = lastActive;
     toggle.append(lastActiveEl);
+
+    // Intervention count (#37): recent auto-recover restarts for this
+    // project's conversations. Hidden when zero. Matched by project NAME:
+    // the log stores names, and rows in projects mode carry no projectId.
+    const autoResumes = interventionCountFor(project.name ?? project.id);
+    if (autoResumes > 0) {
+      const countEl = el(
+        "span",
+        "as-card-autoresumed",
+        `${autoResumes} auto-resume${autoResumes === 1 ? "" : "s"}`,
+      );
+      countEl.title = "Times the app's auto-recover restarted this project's conversations recently (last 24h)";
+      toggle.append(countEl);
+    }
 
     // GitHub repo badge (#33): derived from pull_requests on the rows; a
     // plain deep-link to github.com, opened in a new tab. Hidden when no
@@ -2090,6 +2340,7 @@ function createController(host, root, storage) {
 
     const rows = allRowsOf(snapshot);
     renderChips(dom.summary, rows, { emphasized: true });
+    renderInterventions();
 
     dom.content.replaceChildren();
     const projects = [...snapshot.projects];
@@ -2263,6 +2514,12 @@ export const __test = {
   filterSortRows,
   filterSortProjects,
   requestResume,
+  isIntervention,
+  parseInterventions,
+  appendIntervention,
+  freshInterventions,
+  INTERVENTION_LOG_MAX,
+  INTERVENTION_TTL_MS,
   parseWorkflow,
   serializeWorkflow,
   isStage,

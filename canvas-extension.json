@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "agent-status",
   "display_name": "Agent status",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Status board for your agents: global bucket counts (Needs you, Stalled, Working, Idle, Resolved, Other) plus per-project cards with deep-linked conversations. Polls the local agent-server; its only write path is the Resume button / Auto-recover, which restart stopped conversations.",
   "icon": "icon.svg",
   "entrypoint": "extension.js",

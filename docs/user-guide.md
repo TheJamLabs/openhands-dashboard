@@ -190,6 +190,26 @@ on the next refresh. The app never resumes anything by itself:
   a stopped coordinator is only restarted if you press its Resume button
   manually.
 
+### Seeing when the app stepped in
+
+Every conversation the **automatic** sweep restarts is recorded in an
+intervention log, so an automatic recovery is never invisible:
+
+- The restarted row shows a small **↻ auto-resumed** badge with a relative
+  time (full timestamp on hover).
+- The project card shows a **"N auto-resumes"** indicator next to Last
+  active.
+- A line under the summary bar shows the total — **"↻ Auto-resumed: N
+  (last: Xm ago)"** — and expands to a compact list of recent entries
+  (title, project, time).
+
+Honest limitations: the log lives in **this browser's localStorage, per
+backend** (it is not shared across devices or browsers); it keeps at most
+the **50 most recent** entries and each entry **ages out after 24 hours**
+(the badge and counts disappear with it); and it only records restarts made
+by the automatic sweep — pressing **Resume** yourself is your own action and
+is deliberately not logged.
+
 ## Multi-stage workflows
 
 Each project can carry a **workflow**: an ordered list of stages, each with a

@@ -440,3 +440,212 @@ describe("#35 auto-recover toggle", () => {
     expect(resumeCalls.length).toBeGreaterThan(__test.RESUME_MAX_PER_TICK);
   });
 });
+
+describe("#37 intervention log (auto-recover visibility)", () => {
+  const logKey = (backendId = "test-backend") =>
+    `${__test.STORAGE_PREFIX}${backendId}::interventions`;
+  const readLog = () => JSON.parse(window.localStorage.getItem(logKey()) ?? "[]");
+  const entry = (over = {}) => ({
+    conversationId: "c1",
+    title: "Some conversation",
+    project: "CareLearn",
+    at: new Date().toISOString(),
+    ...over,
+  });
+
+  describe("pure helpers", () => {
+    it("isIntervention whitelist-validates entries", () => {
+      expect(__test.isIntervention(entry())).toBe(true);
+      expect(__test.isIntervention({ ...entry(), at: "not-a-date" })).toBe(false);
+      expect(__test.isIntervention({ ...entry(), conversationId: "" })).toBe(false);
+      expect(__test.isIntervention({ ...entry(), title: undefined })).toBe(false);
+      expect(__test.isIntervention(null)).toBe(false);
+      expect(__test.isIntervention("junk")).toBe(false);
+    });
+
+    it("parseInterventions drops junk and duplicates, caps at INTERVENTION_LOG_MAX", () => {
+      const junk = [entry({ conversationId: "a" }), "junk", null, 42,
+        entry({ conversationId: "a" }), entry({ conversationId: "b" })];
+      expect(__test.parseInterventions(junk).map((e) => e.conversationId)).toEqual(["a", "b"]);
+      const many = Array.from({ length: __test.INTERVENTION_LOG_MAX + 10 }, (_, i) =>
+        entry({ conversationId: `c${i}` }),
+      );
+      expect(__test.parseInterventions(many)).toHaveLength(__test.INTERVENTION_LOG_MAX);
+      expect(__test.parseInterventions(null)).toEqual([]);
+      expect(__test.parseInterventions({})).toEqual([]);
+    });
+
+    it("appendIntervention prepends newest, dedupes by conversationId, drops oldest past max", () => {
+      const log = [entry({ conversationId: "old" })];
+      const next = __test.appendIntervention(log, entry({ conversationId: "new" }));
+      expect(next.map((e) => e.conversationId)).toEqual(["new", "old"]);
+      const dup = __test.appendIntervention(next, entry({ conversationId: "new", title: "Updated title" }));
+      expect(dup.map((e) => e.conversationId)).toEqual(["new", "old"]);
+      expect(dup[0].title).toBe("Updated title");
+      const capped = __test.appendIntervention(
+        Array.from({ length: 50 }, (_, i) => entry({ conversationId: `c${i}` })),
+        entry({ conversationId: "top" }),
+        50,
+      );
+      expect(capped).toHaveLength(50);
+      expect(capped[0].conversationId).toBe("top");
+      expect(capped.some((e) => e.conversationId === "c49")).toBe(false);
+    });
+
+    it("freshInterventions drops entries older than INTERVENTION_TTL_MS", () => {
+      const now = Date.now();
+      const fresh = __test.freshInterventions(
+        [entry({ conversationId: "f", at: new Date(now - 60_000).toISOString() }),
+         entry({ conversationId: "stale", at: new Date(now - __test.INTERVENTION_TTL_MS - 1000).toISOString() })],
+        now,
+      );
+      expect(fresh.map((e) => e.conversationId)).toEqual(["f"]);
+    });
+  });
+
+  it("auto-recover success logs the intervention and persists it", async () => {
+    const { root } = await mount({ stoppedCount: 1 });
+    const checkbox = root.querySelector(".as-auto-recover");
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+    await flushMany();
+    const log = readLog();
+    expect(log).toHaveLength(1);
+    expect(log[0].conversationId).toBe(`${projectsFixture.projects[0].id}-m0`);
+    expect(log[0].project).toBe("CareLearn");
+    expect(typeof log[0].title).toBe("string");
+    expect(Number.isNaN(Date.parse(log[0].at))).toBe(false);
+  });
+
+  it("manual Resume presses are NOT logged as interventions", async () => {
+    const { root } = await mount({ stoppedCount: 1 });
+    root.querySelector(".as-resume").click();
+    await flushMany();
+    expect(window.localStorage.getItem(logKey())).toBeNull();
+    expect(root.querySelector(".as-interventions")).toBeTruthy();
+    expect(root.querySelector(".as-interventions").hidden).toBe(true);
+  });
+
+  it("failed auto-recover resumes are NOT logged", async () => {
+    const projectId = projectsFixture.projects[0].id;
+    const failDouble = createHostDouble({
+      routes: [
+        routes.json("/api/projects", projectsFixture),
+        routes.json(`/api/projects/${projectId}/conversations`, stoppedBody(projectId, 1)),
+        {
+          match: (req) => req.method === "POST" && /\/run$/.test(req.path),
+          respond: () => { throw new HttpError(500, "boom"); },
+        },
+      ],
+    });
+    const unregister = activate(failDouble.host);
+    const dispose = await failDouble.mountPage("status", container);
+    await vi.waitFor(() => expect(container.querySelector(".as-card")).toBeTruthy());
+    await flushMany();
+    const root = container.querySelector(".agent-status-root");
+    root.querySelector(".as-card-toggle").click();
+    const checkbox = root.querySelector(".as-auto-recover");
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+    await flushMany();
+    expect(failDouble.requests.some((r) => r.method === "POST")).toBe(true);
+    expect(window.localStorage.getItem(logKey())).toBeNull();
+    dispose();
+    unregister();
+  });
+
+  it("restores a persisted log on remount, dropping junk entries", async () => {
+    window.localStorage.setItem(
+      logKey(),
+      JSON.stringify([
+        entry({ conversationId: "keep", at: new Date(Date.now() - 60_000).toISOString() }),
+        "junk",
+        entry({ conversationId: "bad-date", at: "nope" }),
+        entry({ conversationId: "keep" }),
+      ]),
+    );
+    const { root } = await mount({ stoppedCount: 0 });
+    const line = root.querySelector(".as-interventions");
+    expect(line.hidden).toBe(false);
+    expect(line.querySelector(".as-interventions-toggle").textContent).toContain("Auto-resumed: 1");
+  });
+
+  it("drops aged-out entries on restore (clear-when-aged-out)", async () => {
+    const stale = new Date(Date.now() - __test.INTERVENTION_TTL_MS - 1000).toISOString();
+    window.localStorage.setItem(logKey(), JSON.stringify([entry({ conversationId: "old", at: stale })]));
+    const { root } = await mount({ stoppedCount: 0 });
+    expect(root.querySelector(".as-interventions").hidden).toBe(true);
+  });
+
+  it("row badge shows for auto-resumed conversations with full timestamp on hover", async () => {
+    const { root } = await mount({ stoppedCount: 1 });
+    const checkbox = root.querySelector(".as-auto-recover");
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+    await flushMany();
+    const badge = root.querySelector(".as-row-autoresumed");
+    expect(badge).toBeTruthy();
+    expect(badge.textContent).toMatch(/^↻ auto-resumed /);
+    expect(badge.title).toMatch(/^Auto-recover restarted this conversation at \d{4}-/);
+  });
+
+  it("project card shows an auto-resume count when > 0", async () => {
+    const { root } = await mount({ stoppedCount: 1 });
+    const checkbox = root.querySelector(".as-auto-recover");
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+    await flushMany();
+    const count = root.querySelector(".as-card-autoresumed");
+    expect(count).toBeTruthy();
+    expect(count.textContent).toBe("1 auto-resume");
+  });
+
+  it("global line shows count + last timestamp and expands to a list", async () => {
+    const { root } = await mount({ stoppedCount: 2 });
+    const checkbox = root.querySelector(".as-auto-recover");
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+    await flushMany();
+    const toggle = root.querySelector(".as-interventions-toggle");
+    expect(toggle.textContent).toMatch(/^↻ Auto-resumed: 2 \(last: /);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(root.querySelector(".as-interventions-list").hidden).toBe(true);
+    toggle.click();
+    await flushMany();
+    const list = root.querySelector(".as-interventions-list");
+    expect(list.hidden).toBe(false);
+    expect(list.querySelectorAll(".as-interventions-item")).toHaveLength(2);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("persists per backend: a different backend starts with an empty log", async () => {
+    window.localStorage.setItem(logKey(), JSON.stringify([entry()]));
+    const other = createHostDouble({
+      routes: [routes.json("/api/projects", projectsFixture)],
+      backendId: "other-backend",
+    });
+    const unregister = activate(other.host);
+    const dispose = await other.mountPage("status", container);
+    await vi.waitFor(() => expect(container.querySelector(".as-card")).toBeTruthy());
+    await flushMany();
+    const root2 = container.querySelector(".agent-status-root");
+    expect(root2.querySelector(".as-interventions").hidden).toBe(true);
+    dispose();
+    unregister();
+  });
+
+  it("no new writes after dispose: a late auto-resume response does not log", async () => {
+    const { root, dispose } = await mount({
+      stoppedCount: 1,
+      resumeRespond: () => ({ __delay: 40, body: {} }),
+    });
+    const checkbox = root.querySelector(".as-auto-recover");
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+    await flush();
+    // Dispose while the POST is in flight; the response lands after.
+    dispose();
+    await flushMany();
+    expect(window.localStorage.getItem(logKey())).toBeNull();
+  });
+});
