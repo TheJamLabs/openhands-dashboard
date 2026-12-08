@@ -36,6 +36,15 @@ issue #38 acceptance criteria and the standing visual contract; 0 Blocking, 2 ne
 risk-accepted (RA-25R…RA-26R). Summary-region purity, hidden-at-zero, phone-390 wrap and
 gold confinement all verified. See "Round 6" section at end.**
 
+**Round-7 verdict (v0.8.0 default workflow template, 2026-12-08): REWORK — 1 Blocking
+(VB-3), 1 new risk-accepted (RA-27R). The #39 template's primary action "Use default"
+carries `class="as-wf-mini as-wf-primary"` but `.as-wf-mini` (extension.js:329) is defined
+after `.as-wf-primary` (extension.js:306) at equal specificity, so the button renders as a
+plain secondary button instead of the gold primary — a primary-action visual-contract
+violation (design.md C4 / DESIGN.md one-primary rule). 8-stage pre-population, hint copy,
+save path, phone-390 wrap, summary purity and gold confinement all verified PASS; the fix
+belongs to the coder. See "Round 7" section at end.**
+
 ## Method
 
 Evidence-based, two tracks:
@@ -566,3 +575,104 @@ RA-25R rather than judged as pixels.
 (Refresh-only), dark theme, phone-390 no-overflow and C1–C10 regressions all verified.
 Cumulative: VB-1/VB-2 closed (round 1), RA-1…RA-6 + RA-7R…RA-9R + RA-10R…RA-13R +
 RA-14R…RA-21R + RA-22R…RA-24R + RA-25R…RA-26R risk-accepted.
+
+---
+
+## Round 7 — v0.8.0 default workflow template (issue #39, commits 4372c13 + 73cd942)
+
+Stage: visual-reviewer (fresh retry of the stalled attempt). Date: 2026-12-08.
+Scope: the #39 default-template surfaces in the workflow editor — the pre-populated
+8-stage template, the "Default template — edit before saving." hint, and the
+"Use default" / "Start from scratch" / "Reset to default" action buttons — reviewed
+against design.md §6 (C1–C10), DESIGN.md, and the standing visual contract.
+Inputs: captures `36-workflow-template.png` (1280×2709) and
+`37-workflow-template-phone.png` (390×3620), plus fresh Playwright DOM/computed-style
+probes against the live harness (states `workflow-template`, `workflow-active`, `ready`)
+at 1280×900 and 390×844. No production code modified by this stage.
+
+### Method
+
+Same two-track evidence base as rounds 4–6: numeric pixel analysis (PIL/numpy
+band/cluster/colour matching + structural ASCII maps) over the two captures, and
+DOM/computed-style probes (element geometry, matched-CSS-rule enumeration, cascade
+resolution, contrast computation) against the running harness on :8077. No
+vision-capable model this session (standing capture gap, rounds 0/4/5/6); every
+judgment below is numeric or DOM-derived.
+
+### Checks and evidence
+
+| # | Check | Result | Evidence |
+|---|-------|--------|----------|
+| 1 | Template pre-population (issue #39 core) | **PASS** | DOM at `workflow-template` (no seeded blob): editor opens with `stageRows === 8`, first row input value `"Research"`, first textarea value begins `"Analyse the project goal, the existing codebase, and the env…"` — the 8-stage default pipeline (Research, Architect & review, Product plan, Design, Implement, Verify, Ship, Report) is pre-filled, matching `DEFAULT_WORKFLOW_STAGES`. |
+| 2 | Template hint copy + styling | **PASS** | DOM: `p.as-wf-hint.as-wf-template-hint` text `"Default template — edit before saving."`, computed `color: rgb(238,242,247)` (`--as-text-secondary`), `font-size: 12px`, `font-weight: 600` — the deliberate emphasis override (extension.js:337) over the base `.as-wf-hint` dim (extension.js:336). Contrast 13.63:1 on surface / 11.54:1 on raised — well above AA. |
+| 3 | "Use default" action works | **PASS** | DOM: clicking `.as-wf-editor-actions button.as-wf-primary` closes the editor (`editorOpen === false`) and writes exactly 1 workflow blob to localStorage — the save path functions. |
+| 4 | **Gold primary styling on "Use default"** | **FAIL (Blocking VB-3)** | The button is created with `class="as-wf-mini as-wf-primary"` (extension.js:2521) intending the gold primary treatment. Cascade probe: matched rules in source order are `.as-wf-primary` (extension.js:306) **then** `.as-wf-mini` (extension.js:329); both are single-class selectors (equal specificity), so the later `.as-wf-mini` wins every conflicting property. Computed style of the rendered button: `background: rgb(33,37,47)` (`--as-surface`), `color: rgb(238,242,247)`, `min-height: 28px`, `font-size: 14px`, `font-weight: 400` — i.e. it renders as a plain secondary mini button, **not** the gold `--as-primary` (#C9B974) / `--as-on-primary` primary. The intended gold fill, dark on-primary text, 32px min-height, 13px/600 type are all dead code on this button. |
+| 5 | Gold confinement (C4) | **PASS** | Gold (#C9B974 ±10) pixel inventory: capture 36 = 3812 px, single band y24–59 x808–927 (header Refresh); capture 37 = 3823 px, band y118–153 x16–135 (phone header Refresh). **Zero gold px anywhere else** — consistent with VB-4: because the "Use default" button never receives gold, the only gold on the page remains the Refresh button. (Note: this PASS is a *consequence* of VB-4, not independent confirmation that the primary styling is correct.) |
+| 6 | Action-button set + geometry | **PASS (with RA-27R)** | DOM: editor actions = `Add stage`, `Use default`, `Start from scratch`, `Done`, all `as-wf-mini` (28px min-height, surface fill, `--as-border` outline, 12px). Pixel: button-edge border clusters at y1635/y1731/y1827/y1923/y2019 (≈96px pitch) confirm the row of surface-styled buttons; no gold band in the actions row. |
+| 7 | Phone-390 overflow | **PASS** | Capture 37 (390×3620): 0 rows with content at the right edge (x≥387) and 0 at the left edge — no horizontal overflow. Live probe at 390×844: `scrollWidth === clientWidth === 390`. The 8-stage editor and its action row wrap/stack within the viewport. |
+| 8 | Summary-region purity (regression) | **PASS** | DOM at `workflow-active`: `.as-summary` children = exactly 5 × `as-chip` (`as-needs`, `as-stalled`, + 3 neutral) — no workflow surface leaks into the summary region. Unchanged from rounds 5/6. |
+| 9 | workflow-active status line | **PASS** | DOM at `workflow-active` (seeded 3-stage workflow, current=1): `.as-wf-status` "Stage 2/3: Build", `.as-wf-progress` "Stage 2/3:" (dim 4.39:1, standing RA-18R token), `.as-wf-stage-name` "Build" (white 600), `.as-wf-note` "No conversation assigned to this stage" (dim). The "Start next stage: Build" button carries `as-wf-primary` **alone** and correctly renders gold `rgb(201,185,116)` — proving the gold primary recipe itself is sound; only the template's combined-class button is broken (VB-4). |
+| 10 | C1–C10 regressions | **PASS** | Dark theme (root bg (20,23,31) at (5,5) in both captures); bucket chips untinted except needs/stalled; tinted rows intact; focus rule (`:focus-visible`, extension.js:101–103) unchanged; density rhythm (16px card padding, 8px chip radius) unchanged; deep-link anchors and raw-status monospace adjacency unchanged. The only new-surface deviation is VB-4. |
+
+### Findings
+
+**VB-3 (Blocking) — "Use default" renders as a secondary button, not the gold primary.**
+The #39 template flow's primary affordance ("Use default") is built with
+`class="as-wf-mini as-wf-primary"` (extension.js:2521). `.as-wf-primary` (extension.js:306–310)
+defines the gold primary treatment (`background: var(--as-primary)` #C9B974,
+`color: var(--as-on-primary)`, `min-height: 32px`, `font-size: 13px`, `font-weight: 600`).
+`.as-wf-mini` (extension.js:329–332) is defined **later** in the same stylesheet with the
+same single-class specificity, so for a two-class element the later rule wins every
+conflicting property. Cascade probe confirms the rendered button resolves to
+`background: --as-surface` (#21252F), `color: --as-text-secondary`, `min-height: 28px`,
+`font-size: 14px`, `font-weight: 400` — visually indistinguishable from the adjacent
+"Add stage" / "Start from scratch" / "Done" secondary buttons.
+
+- **Criterion:** design.md C4 ("the only gold element is the Refresh button" — the
+  primary-accent recipe) and the #39 acceptance intent that "Use default" is the
+  template's primary action; DESIGN.md one-primary rule (the primary action should
+  read as primary).
+- **Captures:** 36 (desktop) / 37 (phone) — the actions row shows four identical
+  surface-styled buttons; no gold band in the editor.
+- **Impact:** the template's headline action has no visual hierarchy over the three
+  secondary actions beside it; a first-run user scanning the editor cannot tell which
+  button accepts the default template. Functional (the click works, check #3) but the
+  visual contract for a primary action is not met.
+- **Suggested fix (coder):** give the combined button a dedicated rule that beats
+  `.as-wf-mini`, e.g. `.as-wf-mini.as-wf-primary { background: var(--as-primary);
+  color: var(--as-on-primary); min-height: 32px; font-size: 13px; font-weight: 600; }`
+  (two-class selector, higher specificity), or reorder/`!important`-free the cascade so
+  the primary intent wins. This is a production-code change and is **not** made by this
+  stage.
+
+### New risk-accepted items
+
+| ID | Capture | Finding | Measurement | Disposition |
+|----|---------|---------|-------------|-------------|
+| RA-27R | 36, DOM | The four template-editor action buttons ("Add stage", "Use default", "Start from scratch", "Done") are `as-wf-mini` at 28px min-height, under the 36px house control rhythm (`.as-chip` / Refresh / select). Same standing inline-secondary pattern as RA-11R / RA-20R / RA-22R. | computed `min-height: 28px` on all four; pixel button-edge clusters y1635–y2019. | risk-accepted (WCAG 2.5.8 AA minimum 24px met; standing inline-control token) |
+
+(No new contrast risk-accepted items: the template hint is `--as-text-secondary` at
+13.63:1, the progress/note dim text at 4.39:1 is the standing RA-18R token, and the
+gold-on-primary recipe — where it does apply, e.g. the workflow-active "Start next
+stage" button — measures 9.82:1.)
+
+### Capture gap
+
+No vision-capable model available this session (standing carry-forward, rounds 0/4/5/6).
+All judgment via numeric pixel analysis (PIL/numpy band/cluster/colour matching and
+structural ASCII maps), DOM structure audits, matched-CSS-rule enumeration and
+computed-style probes against the live harness. The VB-3 finding is established by
+cascade resolution (matched rules + computed style), which is stronger than a pixel
+judgment: it proves the gold properties are not applied, independent of font/emoji
+capture quirks.
+
+### Round-7 verdict
+
+**REWORK — 1 Blocking finding (VB-3), 1 new risk-accepted item (RA-27R).** The #39
+default-template surfaces are functionally correct (8-stage pre-population, hint copy,
+save path, phone wrap, summary purity, gold confinement all verified), but the template's
+primary action "Use default" renders as a plain secondary button because `.as-wf-mini`
+overrides `.as-wf-primary` in the cascade (extension.js:306 vs :329). This violates the
+primary-action visual contract (design.md C4 / DESIGN.md one-primary rule) and should be
+fixed by the coder before this round closes. Cumulative: VB-1/VB-2 closed (round 1),
+VB-3 open (round 7); RA-1…RA-6 + RA-7R…RA-26R + RA-27R risk-accepted.
